@@ -1,6 +1,8 @@
 .mu-editor {
     font-size: var(--mu-font-size, 16px);
-    font-family: var(--mu-font-family, 'Open Sans', 'Clear Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif);
+    font-family:
+        var(--mu-font-family, 'Open Sans', 'Clear Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif), 'Noto Music',
+        'Noto Sans Math', sans-serif;
     line-height: var(--mu-line-height, 1.6);
 
     outline: none;
@@ -745,12 +747,12 @@ figure.mu-math-block .mu-math-preview .katex-display::-webkit-scrollbar {
     height: 6px;
 }
 
-.katex-display > .katex > .katex-html:has(> .tag) {
+.katex-display > .katex > .katex-html:has(> .katex-tag) {
     width: max-content;
     min-width: 100%;
 }
 
-.katex-display > .katex > .katex-html > .tag {
+.katex-display > .katex > .katex-html > .katex-tag {
     position: static;
 
     float: right;
@@ -999,9 +1001,12 @@ pre.mu-active.mu-fenced-code::after {
 }
 
 .mu-table-cell-content {
-    min-width: 2em;
     position: relative;
     z-index: 2;
+
+    min-width: 2em;
+
+    overflow-wrap: anywhere;
 }
 
 /* Footnote definition block — port of marktext's `figure[data-role='FOOTNOTE']`

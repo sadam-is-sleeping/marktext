@@ -133,6 +133,7 @@ const PARSE_AFFECTING_OPTIONS = new Set<keyof IMuyaOptions>([
     'footnote',
     'frontMatter',
     'trimUnnecessaryCodeBlockEmptyLines',
+    'multilineBlockquote',
 ]);
 
 function endpointPair(
@@ -182,8 +183,8 @@ export class Muya {
         });
     }
 
-    init() {
-        this.editor.init();
+    init(options: { focus?: boolean } = {}) {
+        this.editor.init(options);
 
         // UI plugins
         if (Muya.plugins.length) {
@@ -366,6 +367,8 @@ export class Muya {
     private _forceRender() {
         const selection = this.editor.selection.getSelection();
         this.editor.scrollPage?.updateState(this.getState());
+
+        this.editor.searchModule.refresh();
 
         if (selection && selection.isSelectionInSameBlock) {
             const begin = Math.min(selection.anchor.offset, selection.focus.offset);

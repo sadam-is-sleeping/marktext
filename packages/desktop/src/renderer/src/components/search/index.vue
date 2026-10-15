@@ -2,7 +2,6 @@
   <div
     v-show="showSearch"
     class="search-bar"
-    @click.stop="noop"
   >
     <div
       class="left-arrow"
@@ -36,7 +35,7 @@
               :title="t('search.caseSensitive')"
               class="is-case-sensitive"
               :class="{ active: isCaseSensitive }"
-              @click.stop="toggleCtrl('isCaseSensitive')"
+              @click="toggleCtrl('isCaseSensitive')"
             >
               <FindCaseIcon aria-hidden="true" />
             </span>
@@ -44,7 +43,7 @@
               :title="t('search.wholeWord')"
               class="is-whole-word"
               :class="{ active: isWholeWord }"
-              @click.stop="toggleCtrl('isWholeWord')"
+              @click="toggleCtrl('isWholeWord')"
             >
               <FindWordIcon aria-hidden="true" />
             </span>
@@ -52,7 +51,7 @@
               :title="t('search.useRegex')"
               class="is-regex"
               :class="{ active: isRegexp }"
-              @click.stop="toggleCtrl('isRegexp')"
+              @click="toggleCtrl('isRegexp')"
             >
               <FindRegexIcon aria-hidden="true" />
             </span>
@@ -193,19 +192,11 @@ const prefillFromSelection = () => {
 }
 
 const highlightIndex = computed(() => {
-  if (searchMatches.value) {
-    return searchMatches.value.index
-  } else {
-    return -1
-  }
+  return searchMatches.value ? searchMatches.value.index : -1
 })
 
 const highlightCount = computed(() => {
-  if (searchMatches.value) {
-    return searchMatches.value.matches.length
-  } else {
-    return 0
-  }
+  return searchMatches.value ? searchMatches.value.matches.length : 0
 })
 
 onMounted(() => {
@@ -264,30 +255,26 @@ const listenReplace = () => {
   type.value = 'replace'
 }
 
-const listenFindNext = () => {
-  find('next')
-}
+const listenFindNext = () => find('next')
 
-const listenFindPrev = () => {
-  find('previous')
-}
+const listenFindPrev = () => find('previous')
 
 const docKeyup = (event: KeyboardEvent) => {
   if (event.key === 'Escape') {
-    emptySearch(true)
+    emptySearch()
   }
 }
 
-const docClick = () => {
+const docClick = (event: MouseEvent) => {
   if (!showSearch.value) return
-  emptySearch(true)
+  const target = event.target as HTMLElement | null
+  if (target && target.closest('.search-bar')) return
+  emptySearch()
 }
 
-const blurSearch = () => {
-  emptySearch(true)
-}
+const blurSearch = () => emptySearch()
 
-const emptySearch = (selectHighlight = false) => {
+const emptySearch = (selectHighlight = true) => {
   showSearch.value = false
   searchValue.value = ''
   replaceValue.value = ''
@@ -355,8 +342,6 @@ const replace = (isSingle = true) => {
     }
   })
 }
-
-const noop = () => {}
 </script>
 
 <style scoped>

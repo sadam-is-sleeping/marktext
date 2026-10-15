@@ -153,8 +153,10 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { storeToRefs } from 'pinia'
 import { minimizePath, restorePath, maximizePath, closePath } from '../../assets/window-controls.js'
 import { PATH_SEPARATOR } from '../../config'
-import { isOsx as isOsxPlatform } from '@/util'
+import { isMac as isOsxPlatform } from '@/util'
 import { shouldShowInAppTitleBar } from './visibility'
+import { pathBreadcrumb } from './pathBreadcrumb'
+import { buildWindowTitle } from './windowTitle'
 import { useEditorStore } from '@/store/editor'
 import { useI18n } from 'vue-i18n'
 import { ArrowRight } from '@element-plus/icons-vue'
@@ -205,17 +207,15 @@ onMounted(async () => {
     ])
     isFullScreen.value = !!fs
     isMaximized.value = !!max
-  } catch {}
+  } catch {
+    // Window state is best-effort; keep the previous values if the query fails.
+  }
 })
 
 const { titleBarStyle } = storeToRefs(preferencesStore)
 const { showTabBar } = storeToRefs(layoutStore)
 
-const paths = computed(() => {
-  if (!props.pathname) return []
-  const pathnameToken = props.pathname.split(PATH_SEPARATOR).filter((i) => i)
-  return pathnameToken.slice(0, pathnameToken.length - 1).slice(-3)
-})
+const paths = computed(() => pathBreadcrumb(props.pathname ?? '', PATH_SEPARATOR))
 
 const showCustomTitleBar = computed(() => {
   return titleBarStyle.value === 'custom' && !isOsx
@@ -244,17 +244,7 @@ const showTitleBar = computed(() => {
 watch(
   () => props.filename,
   (value) => {
-    // Set filename when hover on dock
-    const hasOpenFolder = !!(props.project && props.project.name)
-    const projectName = props.project?.name ?? ''
-    let title = ''
-    if (value) {
-      title = hasOpenFolder ? `${value} - ${projectName}` : `${value}`
-    } else {
-      title = hasOpenFolder ? projectName : ''
-    }
-
-    document.title = title
+    document.title = buildWindowTitle(value, props.project?.name ?? '', isOsx)
   }
 )
 
