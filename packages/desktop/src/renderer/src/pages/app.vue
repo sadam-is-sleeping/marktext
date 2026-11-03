@@ -24,7 +24,7 @@
         :markdown="markdown"
         :cursor="cursor"
         :muya-index-cursor="muyaIndexCursor"
-        :source-code="sourceCode"
+        :source-code="sourceCode && !currentFile?.readOnly"
         :show-tab-bar="showTabBar"
         :text-direction="textDirection"
         :platform="platform"
@@ -39,7 +39,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch, nextTick, onMounted, ref } from 'vue'
+import { computed, watch, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useMainStore } from '@/store'
 import { storeToRefs } from 'pinia'
 import { addStyles, addThemeStyle, addCustomStyle, type AddStylesOptions } from '@/util/theme'
@@ -62,6 +62,7 @@ import { useCommandCenterStore } from '@/store/commandCenter'
 import { useProjectStore } from '@/store/project'
 import { useAutoUpdatesStore } from '@/store/autoUpdates'
 import { useNotificationStore } from '@/store/notification'
+import { startWindowSession } from '@/services/windowSession'
 
 const mainStore = useMainStore()
 const editorStore = useEditorStore()
@@ -80,6 +81,18 @@ const { showTabBar } = storeToRefs(layoutStore)
 const { sourceCode, theme, customCss, textDirection, zoom } = storeToRefs(preferencesStore)
 const { projectTree } = storeToRefs(projectStore)
 const { currentFile, selectionWordCount } = storeToRefs(editorStore)
+
+watch(
+  () => [currentFile.value?.id, currentFile.value?.readOnly],
+  () => {
+    window.electron.ipcRenderer.send(
+      'mt::update-document-mode',
+      !!currentFile.value?.readOnly,
+      !!currentFile.value
+    )
+  },
+  { immediate: true }
+)
 
 const pathname = computed(() => currentFile.value?.pathname)
 const filename = computed(() => currentFile.value?.filename)
@@ -101,7 +114,6 @@ const hasCurrentFile = computed<boolean>(() => {
   return currentFile.value?.markdown !== undefined
 })
 
-// Watchers
 watch(theme, (value, oldValue) => {
   if (value !== oldValue) {
     addThemeStyle(value)
@@ -124,6 +136,15 @@ const setupDragDropHandler = (): void => {
   window.addEventListener(
     'dragover',
     (e: DragEvent) => {
+      if (
+        editorStore.currentFile?.readOnly &&
+        e.target instanceof Element &&
+        e.target.closest('.mu-editor')
+      ) {
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
       if (!e.dataTransfer || !e.dataTransfer.types.length) return
 
       if (e.dataTransfer.types.indexOf('Files') >= 0) {
@@ -156,6 +177,16 @@ const setupDragDropHandler = (): void => {
     false
   )
 }
+
+let stopSidebarContextMenu: (() => void) | undefined
+let stopWindowSession: (() => void) | undefined
+let stopEditListener: (() => void) | undefined
+onUnmounted(() => {
+  stopSidebarContextMenu?.()
+  stopWindowSession?.()
+  stopEditListener?.()
+})
+
 onMounted(async () => {
   if (window.marktext?.initialState) {
     preferencesStore.SET_USER_PREFERENCE(window.marktext.initialState)
@@ -164,25 +195,23 @@ onMounted(async () => {
   mainStore.LISTEN_WIN_STATUS()
   await commandCenterStore.LISTEN_COMMAND_CENTER_BUS()
   layoutStore.LISTEN_FOR_LAYOUT()
-  listenForMainStore.LISTEN_FOR_EDIT()
+  stopEditListener = listenForMainStore.LISTEN_FOR_EDIT()
   preferencesStore.LISTEN_FOR_VIEW()
   listenForMainStore.LISTEN_FOR_SHOW_DIALOG()
   listenForMainStore.LISTEN_FOR_PANDOC_EXPORT()
   listenForMainStore.LISTEN_FOR_PARAGRAPH_INLINE_STYLE()
   projectStore.LISTEN_FOR_UPDATE_PROJECT()
   projectStore.LISTEN_FOR_LOAD_PROJECT()
-  projectStore.LISTEN_FOR_SIDEBAR_CONTEXT_MENU()
+  stopSidebarContextMenu = projectStore.LISTEN_FOR_SIDEBAR_CONTEXT_MENU()
   autoUpdateStore.LISTEN_FOR_UPDATE()
   preferencesStore.ASK_FOR_USER_PREFERENCE()
   preferencesStore.LISTEN_TOGGLE_VIEW()
   editorStore.LISTEN_SCREEN_SHOT()
-  editorStore.LISTEN_FOR_CLOSE()
+  editorStore.LISTEN_FOR_READING_MODE()
   editorStore.LISTEN_FOR_SAVE_AS()
   editorStore.LISTEN_FOR_MOVE_TO()
   editorStore.LISTEN_FOR_SAVE()
-  editorStore.LISTEN_FOR_SET_PATHNAME()
-  editorStore.LISTEN_FOR_BOOTSTRAP_WINDOW()
-  editorStore.LISTEN_FOR_SAVE_CLOSE()
+  editorStore.REGISTER_EDITOR_COMMANDS()
   editorStore.LISTEN_FOR_RENAME()
   editorStore.LISTEN_FOR_SET_LINE_ENDING()
   editorStore.LISTEN_FOR_SET_ENCODING()
@@ -197,10 +226,10 @@ onMounted(async () => {
   editorStore.LISTEN_WINDOW_ZOOM()
   editorStore.LISTEN_FOR_RELOAD_IMAGES()
   editorStore.LISTEN_FOR_CONTEXT_MENU()
-  editorStore.LISTEN_FOR_STATE_REPLACE()
 
-  // module: notification
   notificationStore.listenForNotification()
+
+  stopWindowSession = await startWindowSession()
 
   setupDragDropHandler()
 

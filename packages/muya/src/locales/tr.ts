@@ -1,7 +1,23 @@
 export const tr = {
     name: 'tr',
     resource: {
-    // tableTools
+        'Copied': 'Kopyalandı',
+        'Copy failed': 'Kopyalama başarısız oldu. Lütfen tekrar deneyin.',
+        'Read-only document': 'Salt okunur belge',
+        'Document': 'Belge',
+        'GitHub Alerts': 'GitHub uyarıları',
+        'GitHub Alert: NOTE': 'GitHub uyarısı: NOTE',
+        'GitHub Alert: TIP': 'GitHub uyarısı: TIP',
+        'GitHub Alert: IMPORTANT': 'GitHub uyarısı: IMPORTANT',
+        'GitHub Alert: WARNING': 'GitHub uyarısı: WARNING',
+        'GitHub Alert: CAUTION': 'GitHub uyarısı: CAUTION',
+        'Supplementary information': 'Ek bilgiler',
+        'Helpful advice': 'Yararlı ipuçları',
+        'Key information': 'Önemli bilgiler',
+        'Problems needing attention': 'Dikkat gerektiren sorunlar',
+        'Risks and negative outcomes': 'Riskler ve olumsuz sonuçlar',
+
+        // tableTools
         'Insert Row Above': 'Üste Satır Ekle',
         'Insert Row Below': 'Alta Satır Ekle',
         'Remove Row': 'Satırı Kaldır',
@@ -42,6 +58,8 @@ export const tr = {
         'Search keyword...': 'Anahtar sözcük ara...',
         'Type / to insert...': 'Eklemek için / yazın...',
         'Copy anchor link to this heading': 'Bu başlığın çapa bağlantısını kopyala',
+        'Fold this section': 'Bu bölümü daralt',
+        'Unfold this section': 'Bu bölümü genişlet',
         'Click to add an image': 'Görsel eklemek için tıklayın',
         'Load image failed': 'Görsel yüklenemedi',
         // formatPicker
@@ -84,6 +102,10 @@ export const tr = {
         'Duplicate': 'Çoğalt',
         'New Paragraph': 'Yeni Paragraf',
         'Delete': 'Sil',
+        'Copy as': 'Farklı biçimde kopyala',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': 'Zengin Metin',
         // imageToolbar
         'Edit Image': 'Görseli Düzenle',
         'Inline Image': 'Satır İçi Görsel',

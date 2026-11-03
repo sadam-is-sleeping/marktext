@@ -1,7 +1,23 @@
 export const zhCN = {
     name: 'zh-CN',
     resource: {
-    // tableTools
+        'Copied': '已复制',
+        'Copy failed': '复制失败，请重试。',
+        'Read-only document': '只读文档',
+        'Document': '文档',
+        'GitHub Alerts': 'GitHub 提示块',
+        'GitHub Alert: NOTE': 'GitHub 提示: NOTE',
+        'GitHub Alert: TIP': 'GitHub 提示: TIP',
+        'GitHub Alert: IMPORTANT': 'GitHub 提示: IMPORTANT',
+        'GitHub Alert: WARNING': 'GitHub 提示: WARNING',
+        'GitHub Alert: CAUTION': 'GitHub 提示: CAUTION',
+        'Supplementary information': '补充说明、备注信息',
+        'Helpful advice': '技巧、操作建议',
+        'Key information': '重要的关键信息',
+        'Problems needing attention': '警告、需要注意的问题',
+        'Risks and negative outcomes': '小心、操作风险和不良后果',
+
+        // tableTools
         'Insert Row Above': '上面插入行',
         'Insert Row Below': '下面插入行',
         'Remove Row': '删除所在行',
@@ -42,6 +58,8 @@ export const zhCN = {
         'Search keyword...': '搜索关键字...',
         'Type / to insert...': '输入 / 插入段落',
         'Copy anchor link to this heading': '复制此标题的锚点链接',
+        'Fold this section': '折叠此部分',
+        'Unfold this section': '展开此部分',
         'Click to add an image': '点击添加图片',
         'Load image failed': '图片加载失败',
         // formatPicker
@@ -84,6 +102,10 @@ export const zhCN = {
         'Duplicate': '复制段落',
         'New Paragraph': '新建段落',
         'Delete': '删除段落',
+        'Copy as': '复制为',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': '富文本',
         // imageToolbar
         'Edit Image': '编辑图片',
         'Inline Image': '行内图片',

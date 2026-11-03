@@ -1,7 +1,4 @@
-// Renderer-side global declarations: build-time defines (electron-vite
-// `define` block in electron.vite.config.ts), the contextBridge surface
-// exposed by src/preload/index.ts, and a handful of legacy globals that
-// survived the sandbox migration.
+// Renderer build-time globals, preload bridge types and legacy window globals.
 
 import type {
   IpcInvokeChannels,
@@ -10,18 +7,16 @@ import type {
   IpcMainEventChannels,
   BootInfo,
   PlantumlFetchResult,
-  SaveDialogRequest
+  SaveDialogRequest,
+  ClipboardImageWriteOptions
 } from '@shared/types/ipc'
 import type { MenuTemplate, MenuPopupPosition } from '@shared/types/menu'
 import type { SerializedStat } from '@shared/types/files'
 
 declare global {
-  // ---- Build-time defines (electron-vite `define`) ----
   const MARKTEXT_VERSION: string
   const MARKTEXT_VERSION_STRING: string
   const __static: string
-
-  // ---- contextBridge surface ----
 
   interface ElectronIpcRenderer {
     send<K extends keyof IpcSendChannels>(channel: K, ...args: IpcSendChannels[K]): void
@@ -51,10 +46,13 @@ declare global {
   }
 
   interface ElectronClipboardAPI {
-    writeText(text: string): void
+    writeText(text: string): Promise<boolean>
     readText(): Promise<string>
     guessFilePath(): Promise<string | null>
-    writeImage(png: Uint8Array): Promise<boolean>
+    writeImage(png: Uint8Array, options?: ClipboardImageWriteOptions): Promise<boolean>
+    beginImageCopy(marker?: string): Promise<number | null>
+    cancelImageCopy(ticket: number): Promise<void>
+    readImageSource(src: string): Promise<PlantumlFetchResult>
   }
 
   interface ElectronDialogAPI {
@@ -88,6 +86,7 @@ declare global {
     ipcRenderer: ElectronIpcRenderer
     shell: ElectronShellAPI
     clipboard: ElectronClipboardAPI
+    fetchLinkHtml(url: string): Promise<string>
     webFrame: ElectronWebFrameAPI
     webUtils: ElectronWebUtilsAPI
     process: {

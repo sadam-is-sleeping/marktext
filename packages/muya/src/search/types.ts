@@ -8,10 +8,10 @@ export interface ISearchOption {
     highlightIndex?: number;
 }
 
-// `replace` takes every search option plus the one that decides how many
-// matches it rewrites.
 export interface IReplaceOption extends ISearchOption {
     isSingle?: boolean;
+    /** Editor commands select the next result before replacing an unrelated selection. */
+    fromSelection?: boolean;
 }
 
 export interface IMatch {

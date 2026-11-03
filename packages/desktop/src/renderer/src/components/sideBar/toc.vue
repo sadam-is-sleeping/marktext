@@ -3,16 +3,14 @@
     class="side-bar-toc"
     :class="[{ 'side-bar-toc-overflow': !wordWrapInToc, 'side-bar-toc-wordwrap': wordWrapInToc }]"
   >
-    <div class="title">
-      {{ t('sideBar.toc.title') }}
-    </div>
     <el-tree
       v-if="keyedToc.length"
+      :key="currentFile?.id"
       ref="tocTreeRef"
       :data="keyedToc"
       node-key="key"
       :default-expanded-keys="expandedKeys"
-      :current-node-key="activeNodeKey"
+      :auto-expand-parent="false"
       highlight-current
       :props="defaultProps"
       :expand-on-click-node="false"
@@ -29,33 +27,62 @@
         <!-- eslint-disable vue/no-v-html -- sanitized by labelHtmlOf -->
         <span
           class="el-tree-node__label"
+          :data-toc-key="data.key"
           :title="plainLabel(data)"
           v-html="labelHtmlOf(data)"
         />
         <!-- eslint-enable vue/no-v-html -->
       </template>
     </el-tree>
+    <p
+      v-else
+      class="outline-empty"
+      role="status"
+    >
+      {{ t('sideBar.toc.empty') }}
+    </p>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { documentViewChanged } from '@/services/documentViewState'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useEditorStore } from '@/store/editor'
 import { usePreferencesStore } from '@/store/preferences'
 import { deriveKeyedToc, type KeyedTocNode } from '@/util/tocKeys'
 import { sanitize, TOC_DOMPURIFY_CONFIG } from '@/util/dompurify'
 import bus from '../../bus'
 import { storeToRefs } from 'pinia'
-import { useI18n } from 'vue-i18n'
 import { ArrowRight } from '@element-plus/icons-vue'
+import { useI18n } from 'vue-i18n'
 import type { TreeInstance } from 'element-plus'
 
 const { t } = useI18n()
+const props = defineProps<{ visible?: boolean }>()
 
 const editorStore = useEditorStore()
 const preferencesStore = usePreferencesStore()
 
 const tocTreeRef = ref<TreeInstance | null>(null)
+// Heading updates during a TOC jump describe the animation's intermediate
+// sections; they must not move the outline the user is browsing.
+let preserveOutlinePosition = false
+const resumeFollowingDocument = (event: Event): void => {
+  if (event.target instanceof Element && event.target.closest('.document-body')) {
+    preserveOutlinePosition = false
+  }
+}
+const navigationEvents = ['wheel', 'pointerdown', 'keydown'] as const
+onMounted(() => {
+  for (const event of navigationEvents) {
+    document.addEventListener(event, resumeFollowingDocument, { capture: true, passive: true })
+  }
+})
+onBeforeUnmount(() => {
+  for (const event of navigationEvents) {
+    document.removeEventListener(event, resumeFollowingDocument, true)
+  }
+})
 
 const defaultProps = {
   children: 'children',
@@ -78,45 +105,99 @@ const labelHtmlOf = (data: TocNodeData): string => {
   return html ? sanitize(html, TOC_DOMPURIFY_CONFIG) : escapeHtml(plainLabel(data))
 }
 
-const { toc } = storeToRefs(editorStore)
+const { toc, currentFile } = storeToRefs(editorStore)
 const { wordWrapInToc } = storeToRefs(preferencesStore)
 
 // Stable per-node key so el-tree preserves the user's expand/collapse state
 // across content edits (#3028) and tab switches (#3791). See deriveKeyedToc.
 const keyedToc = computed<KeyedTocNode[]>(() => deriveKeyedToc(toc.value))
 
-// Track which headings the user collapsed, by stable key (#3028). Headings are
-// expanded by default; a collapse is remembered here.
-const collapsedKeys = ref<Set<string>>(new Set())
+const collapsedKeys = computed(() => new Set(currentFile.value?.tocCollapsedKeys ?? []))
+let restoringTree = false
+watch(() => currentFile.value?.id, () => {
+  preserveOutlinePosition = false
+})
 
 const onCollapse = (data: { key?: string }): void => {
-  if (data.key) collapsedKeys.value = new Set(collapsedKeys.value).add(data.key)
+  if (restoringTree || !currentFile.value || !data.key) return
+  currentFile.value.tocCollapsedKeys = [...new Set(collapsedKeys.value).add(data.key)]
+  documentViewChanged()
 }
 
 const onExpand = (data: { key?: string }): void => {
-  if (!data.key) return
+  if (restoringTree || !currentFile.value || !data.key) return
   const next = new Set(collapsedKeys.value)
   next.delete(data.key)
-  collapsedKeys.value = next
+  currentFile.value.tocCollapsedKeys = [...next]
+  documentViewChanged()
 }
 
-// The set el-tree should have expanded: every node that is neither collapsed
-// nor inside a collapsed ancestor. On each content edit el-tree rebuilds and
-// re-applies these keys, so binding the *correct* set makes it paint the right
-// state directly — instead of expanding everything and then collapsing, which
-// flickered.
-const expandedKeys = computed<string[]>(() => {
+const branchKeys = computed(() => {
   const keys: string[] = []
-  const walk = (nodes: KeyedTocNode[], hiddenByAncestor: boolean): void => {
+  const visit = (nodes: KeyedTocNode[]): void => {
     for (const node of nodes) {
-      const collapsed = hiddenByAncestor || collapsedKeys.value.has(node.key)
-      if (!collapsed) keys.push(node.key)
-      walk(node.children, collapsed)
+      if (node.children.length) keys.push(node.key)
+      visit(node.children)
     }
   }
-  walk(keyedToc.value, false)
+  visit(keyedToc.value)
   return keys
 })
+const canToggleAll = computed(() => branchKeys.value.length > 0)
+const allCollapsed = computed(() => keyedToc.value.every(node =>
+  !node.children.length || collapsedKeys.value.has(node.key)
+))
+const setAllExpanded = (expanded: boolean): void => {
+  if (!currentFile.value || !canToggleAll.value) return
+  currentFile.value.tocCollapsedKeys = expanded ? [] : [...branchKeys.value]
+  documentViewChanged()
+}
+const toggleAll = (): void => setAllExpanded(allCollapsed.value)
+
+defineExpose({ canToggleAll, allCollapsed, setAllExpanded, toggleAll })
+
+// Hidden descendants keep their own state, without expanding their ancestors.
+const expandedKeys = computed<string[]>(() => {
+  const keys: string[] = []
+  const walk = (nodes: KeyedTocNode[]): void => {
+    for (const node of nodes) {
+      if (!collapsedKeys.value.has(node.key)) keys.push(node.key)
+      walk(node.children)
+    }
+  }
+  walk(keyedToc.value)
+  return keys
+})
+
+watch([() => currentFile.value?.id, keyedToc, collapsedKeys], async() => {
+  const tabId = currentFile.value?.id
+  const nodes = keyedToc.value
+  await nextTick()
+  if (tabId !== currentFile.value?.id || nodes !== keyedToc.value) return
+  const tree = tocTreeRef.value
+  if (!tree) return
+
+  // default-expanded-keys only expands nodes; a rebuilt tree also needs collapses.
+  const restore = (items: KeyedTocNode[]): void => {
+    for (const item of items) {
+      const node = tree.getNode(item.key)
+      if (node) {
+        const expanded = !collapsedKeys.value.has(item.key)
+        if (node.expanded !== expanded) {
+          if (expanded) node.expand(undefined, false)
+          else node.collapse()
+        }
+      }
+      restore(item.children)
+    }
+  }
+  restoringTree = true
+  try {
+    restore(nodes)
+  } finally {
+    restoringTree = false
+  }
+}, { flush: 'post', immediate: true })
 
 // The store names the caret's heading by engine slug; el-tree keys its nodes by
 // githubSlug. Both sit on the same node, so one resolves to the other.
@@ -134,23 +215,42 @@ const activeNodeKey = computed<string>(() => {
   return findKey(keyedToc.value)
 })
 
-// `current-node-key` only seeds el-tree at mount; later changes need the setter.
-watch(activeNodeKey, (key) => {
-  tocTreeRef.value?.setCurrentKey(key || undefined)
-})
+// The current-node-key prop also expands ancestors, so synchronize only through
+// the setter to preserve user-collapsed sections during heading changes.
+const revealActiveHeading = async(): Promise<void> => {
+  await nextTick()
+  const tree = tocTreeRef.value
+  tree?.setCurrentKey(activeNodeKey.value || undefined, false)
+  if (!tree || props.visible === false) return
+  const treeElement = tree.$el as HTMLElement
+  let node = activeNodeKey.value ? tree.getNode(activeNodeKey.value) : null
+  for (let ancestor = node?.parent; ancestor?.level; ancestor = ancestor.parent) {
+    if (!ancestor.expanded) node = ancestor
+  }
+  if (!node) return
+  tree.setCurrentKey(node.key, false)
+  if (preserveOutlinePosition) return
+  const label = Array.from(treeElement.querySelectorAll<HTMLElement>('[data-toc-key]'))
+    .find(element => element.dataset.tocKey === node.key)
+  if (!label) return
+  const bounds = label.getBoundingClientRect()
+  const viewport = treeElement.getBoundingClientRect()
+  if (bounds.top < viewport.top) treeElement.scrollTop += bounds.top - viewport.top - 8
+  else if (bounds.bottom > viewport.bottom) treeElement.scrollTop += bounds.bottom - viewport.bottom + 8
+}
+watch([activeNodeKey, () => props.visible, keyedToc, expandedKeys], revealActiveHeading, { flush: 'post' })
 
 const handleClick = (data: { slug?: unknown }): void => {
-  // editor.vue resolves the slug to a heading by document order — bail out if
-  // the node has no slug (e.g. unsluggable headings) rather than emitting an
-  // `undefined` / non-string payload it cannot match.
+  // Skip headings without usable slugs; the editor resolves scroll targets by slug.
   if (typeof data.slug !== 'string' || data.slug.length === 0) return
+  preserveOutlinePosition = true
   bus.emit('scroll-to-header', data.slug)
 }
 </script>
 
 <style>
 .side-bar-toc {
-  height: calc(100% - 35px);
+  height: 100%;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -159,26 +259,30 @@ const handleClick = (data: { slug?: unknown }): void => {
   overflow: hidden;
 }
 
-.side-bar-toc .title {
-  color: var(--sideBarTitleColor);
-  font-weight: 600;
-  font-size: 16px;
-  margin: 37px 0 10px 0;
-  padding-left: 25px;
-  flex-shrink: 0;
+.outline-empty {
+  margin: auto 0;
+  padding: 24px 12px;
+  font-size: 13px;
+  text-align: center;
+  color: var(--sideBarColor);
 }
 
 .side-bar-toc .el-tree-node {
   margin-top: 8px;
 }
 
-/* The outline scrolls, the panel title does not — same split the file tree
-   (`.tree-wrapper`) and the search results already use. */
 .side-bar-toc .el-tree {
   background: transparent;
   color: var(--sideBarColor);
   flex: 1;
   min-height: 0;
+  scrollbar-width: none;
+}
+
+.side-bar-toc .el-tree::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 /* The scoped slot replaced Element Plus's `<el-text truncated>` label, so its
@@ -266,6 +370,9 @@ const handleClick = (data: { slug?: unknown }): void => {
   color: var(--codeBlockColor);
   background: var(--codeBgColor);
   border-radius: 3px;
+  /* Prism sets `white-space: normal` on every non-`pre` code element, which
+     overrides the label's nowrap setting and makes the row overflow. */
+  white-space: inherit;
 }
 
 .side-bar-toc .el-tree-node__label sup,

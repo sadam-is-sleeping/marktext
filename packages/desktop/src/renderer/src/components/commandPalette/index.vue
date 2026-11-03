@@ -10,7 +10,7 @@
     >
       <template #title>
         <div class="search-wrapper">
-          <div class="input-wrapper">
+          <div class="input-wrapper input-focus-border">
             <input
               ref="searchInput"
               v-model="query"
@@ -30,32 +30,65 @@
               v-if="availableCommands.length"
               class="commands"
             >
-              <li
+              <template
                 v-for="(item, index) of availableCommands"
                 :key="index"
-                :ref="
-                  (el) => {
-                    if (el) commandItems[index] = el as HTMLElement
-                  }
-                "
-                :class="{ active: index === selectedCommandIndex }"
-                @click="search(item.id)"
               >
-                <span
-                  class="title"
-                  :title="item.title"
-                >{{ item.description }}</span>
-                <span class="shortcut">
+                <li
+                  v-if="showGroupHeader(index)"
+                  class="group-header"
+                  role="presentation"
+                >
+                  {{ item.group }}
+                </li>
+                <li
+                  :ref="
+                    (el) => {
+                      if (el) commandItems[index] = el as HTMLElement
+                    }
+                  "
+                  class="command-item"
+                  :class="{ active: index === selectedCommandIndex, disabled: !canRun(item.id) }"
+                  :aria-disabled="!canRun(item.id)"
+                  @click="search(item.id)"
+                >
                   <span
-                    v-for="(accelerator, idx) of item.shortcut"
-                    :key="idx"
-                    class="shortcut"
-                  >
-                    <kbd>{{ accelerator }}</kbd>
+                    class="title"
+                    :title="item.title"
+                  >{{ item.description
+                  }}{{ !canRun(item.id) ? ` · ${t('readingMode.unavailable')}` : '' }}<span
+                    v-if="item.detail"
+                    class="detail"
+                  >{{ item.detail }}</span></span>
+                  <span class="right">
+                    <button
+                      v-if="item.removable"
+                      class="remove"
+                      type="button"
+                      :title="t('commandPalette.removeFromRecent')"
+                      @mousedown.prevent
+                      @click.stop="removeCommand(item)"
+                    >×</button>
+                    <span class="shortcut">
+                      <span
+                        v-for="(accelerator, idx) of item.shortcut"
+                        :key="idx"
+                        class="shortcut"
+                      >
+                        <kbd>{{ accelerator }}</kbd>
+                      </span>
+                    </span>
                   </span>
-                </span>
-              </li>
+                </li>
+              </template>
             </ul>
+            <div
+              v-else
+              class="no-results"
+              role="status"
+            >
+              {{ noResultsText }}
+            </div>
           </transition>
         </div>
       </template>
@@ -64,7 +97,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, nextTick, onBeforeUpdate, computed } from 'vue'
+import { isReadingCommandAllowed } from 'common/commands/readingMode'
+import { useProjectStore } from '@/store/project'
+import { useEditorStore } from '@/store/editor'
+import { ref, onMounted, onBeforeUnmount, nextTick, onBeforeUpdate, computed, watch } from 'vue'
 import { useCommandCenterStore } from '@/store/commandCenter'
 import log from 'electron-log'
 import bus from '../../bus'
@@ -78,6 +114,9 @@ interface CommandItem {
   id: string
   description?: string
   title?: string
+  detail?: string
+  group?: string
+  removable?: boolean
   shortcut?: string[]
   execute?: () => void
   run?: () => Promise<void>
@@ -86,6 +125,8 @@ interface CommandItem {
   subcommands?: CommandItem[]
   subcommandSelectedIndex?: number
   executeSubcommand?: (commandId: string, value?: unknown) => void
+  removeItem?: (commandId: string) => void
+  noResultsText?: string
   placeholder?: string
   value?: unknown
   [key: string]: unknown
@@ -99,7 +140,7 @@ const currentCommand = ref<CommandItem | null>(null)
 const defaultPlaceholderText = computed(() => {
   try {
     return t('commandPalette.placeholder')
-  } catch (error) {
+  } catch {
     console.warn('i18n not ready, using fallback placeholder')
     return 'Search commands...'
   }
@@ -113,6 +154,32 @@ const availableCommands = ref<CommandItem[]>([])
 const searcherBusy = ref(false)
 
 const commandCenterStore = useCommandCenterStore()
+const editorStore = useEditorStore()
+const canRun = (id: string) => !editorStore.currentFile?.readOnly || isReadingCommandAllowed(id)
+
+const noResultsText = computed(() =>
+  query.value.trim()
+    ? t('commandPalette.noResults')
+    : (currentCommand.value?.noResultsText ?? t('commandPalette.noResults'))
+)
+
+const showGroupHeader = (index: number): boolean => {
+  const item = availableCommands.value[index]
+  if (!item?.group) return false
+  return index === 0 || availableCommands.value[index - 1]?.group !== item.group
+}
+
+const removeCommand = (item: CommandItem) => {
+  const cmd = currentCommand.value
+  if (!cmd?.removeItem) return
+  cmd.removeItem(item.id)
+  availableCommands.value = availableCommands.value.filter((command) => command.id !== item.id)
+  selectedCommandIndex.value = Math.min(
+    selectedCommandIndex.value,
+    availableCommands.value.length - 1
+  )
+  nextTick(() => searchInput.value?.focus())
+}
 
 onBeforeUpdate(() => {
   commandItems = []
@@ -134,7 +201,6 @@ const handleShow = (command?: unknown) => {
       showCommandPalette.value = true
       bus.emit('editor-blur')
       nextTick(() => {
-        // Scroll selected entry into view.
         const items = commandItems
         const selIndex = selectedCommandIndex.value
         if (items && items.length > 0 && selIndex >= 0 && items[selIndex]) {
@@ -158,7 +224,6 @@ const handleShow = (command?: unknown) => {
 }
 
 const handleDialogClose = () => {
-  // Reset all settings
   selectedCommandIndex.value = -1
   query.value = ''
   availableCommands.value = []
@@ -219,7 +284,6 @@ const handleInput = (event: KeyboardEvent) => {
     case 'ArrowDown':
     case 'ArrowLeft':
     case 'ArrowRight': {
-      // No-op
       break
     }
     case 'Enter': {
@@ -235,14 +299,12 @@ const handleInput = (event: KeyboardEvent) => {
 
 const search = (commandId: string | null = null) => {
   if (commandId) {
-    // Command selected from dropdown.
     executeCommand(commandId)
     return
   } else if (
     selectedCommandIndex.value >= 0 &&
     selectedCommandIndex.value < availableCommands.value.length
   ) {
-    // Pressed enter on selected command.
     const item = availableCommands.value[selectedCommandIndex.value]
     if (item) {
       executeCommand(item.id)
@@ -250,9 +312,12 @@ const search = (commandId: string | null = null) => {
     return
   }
 
-  // Otherwise update list
   updateCommands()
 }
+
+watch(() => useProjectStore().roots.map(root => `${root.key}:${root.status}`).join('|'), () => {
+  if (currentCommand.value?.id === 'file.quick-open') updateCommands()
+})
 
 const updateCommands = () => {
   const queryString = query.value.trim()
@@ -262,7 +327,8 @@ const updateCommands = () => {
   // Allow to handle search result by command (e.g. quick search).
   if (cmd.search) {
     searcherBusy.value = true
-    cmd.search(queryString)
+    cmd
+      .search(queryString)
       .then((result) => {
         searcherBusy.value = false
         availableCommands.value = result || []
@@ -281,18 +347,18 @@ const updateCommands = () => {
     return
   }
 
-  // Default handler
   if (!queryString) {
     availableCommands.value = cmd.subcommands ?? []
   } else {
-    availableCommands.value = (cmd.subcommands ?? []).filter(
-      (c) => (c.description ?? '').toLowerCase().includes(queryString.toLowerCase())
+    availableCommands.value = (cmd.subcommands ?? []).filter((c) =>
+      (c.description ?? '').toLowerCase().includes(queryString.toLowerCase())
     )
   }
   selectedCommandIndex.value = availableCommands.value.length ? 0 : -1
 }
 
 const executeCommand = (commandId: string) => {
+  if (!canRun(commandId) || !canRun(currentCommand.value?.id ?? '')) return
   const command = availableCommands.value.find((c) => c.id === commandId)
   if (!command) {
     log.error(`Command not found: ${commandId}`)
@@ -310,9 +376,7 @@ const executeCommand = (commandId: string) => {
 
     // Allow to load static commands without reloading command palette.
     if (execute === undefined && run === undefined && subcommands) {
-      // Load subcommands
       currentCommand.value = command
-      // NOTE: selected index is always -1 by static state loaded this way.
       selectedCommandIndex.value = -1
       query.value = ''
       updateCommands()
@@ -324,7 +388,6 @@ const executeCommand = (commandId: string) => {
 }
 
 const handleLanguageChanged = () => {
-  // If the command palette is currently open, reload commands
   if (showCommandPalette.value && currentCommand.value) {
     const cmd = currentCommand.value
     cmd.run?.().then(() => {
@@ -337,7 +400,6 @@ const handleLanguageChanged = () => {
 onMounted(() => {
   bus.on('show-command-palette', handleShow)
 
-  // Listen for language change events and reload the command list
   bus.on('language-changed', handleLanguageChanged)
 })
 
@@ -348,7 +410,6 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* Hide scrollbar for this dialog */
 ::-webkit-scrollbar {
   display: none;
 }
@@ -413,6 +474,12 @@ ul.commands {
   overflow: hidden;
   overflow-y: scroll;
 }
+.no-results {
+  padding: 14px 8px;
+  font-size: 13px;
+  text-align: center;
+  opacity: 0.6;
+}
 ul.commands li {
   position: relative;
   display: flex;
@@ -434,10 +501,44 @@ ul.commands li:hover {
 ul.commands li.active {
   background: var(--floatHoverColor);
 }
+ul.commands li.group-header {
+  height: 24px;
+  padding-top: 4px;
+  font-size: 12px;
+  line-height: 24px;
+  opacity: 0.6;
+  cursor: default;
+}
+ul.commands li.group-header:hover {
+  background: transparent;
+}
 ul.commands li span {
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
+}
+ul.commands li span.detail {
+  margin-left: 8px;
+  font-size: 12px;
+  opacity: 0.6;
+}
+ul.commands li span.right {
+  display: flex;
+  align-items: center;
+}
+ul.commands li button.remove {
+  padding: 0 6px;
+  font-size: 16px;
+  line-height: 1;
+  color: inherit;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  opacity: 0;
+}
+ul.commands li:hover button.remove,
+ul.commands li.active button.remove {
+  opacity: 0.7;
 }
 ul.commands li span.shortcut {
   font-size: 12px;

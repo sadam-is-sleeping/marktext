@@ -5,10 +5,11 @@ function isListToken(token: Token | ListToken): token is ListToken {
     return token.type === 'list';
 }
 
-const BULL_REG = /^ {0,3}([*+-]|\d{1,9}(?:\.|\)))/;
-// The marker may be a bullet or an ordered number (`- [x] …` / `1. [x] …`).
-const EMPTY_TASK_REG = /^ {0,3}(?:[*+-]|\d{1,9}[.)])[ \t]+\[([ x])\][ \t]*$/i;
-const TASK_MARKER_PREFIX_REG = /^ {0,3}(?:[*+-]|\d{1,9}[.)])[ \t]+\[([ x])\][ \t]+/i;
+// A bullet, a decimal marker, or a fancy-list marker such as `iv.`, `(a)` or `#.`.
+const MARKER = String.raw`[*+-]|\d{1,9}[.)]|\((?:[A-Z\d]+|#)\)|(?:[A-Z]+|#)[.)]`;
+const BULL_REG = new RegExp(String.raw`^ {0,3}(${MARKER})`, 'i');
+const EMPTY_TASK_REG = new RegExp(String.raw`^ {0,3}(?:${MARKER})[ \t]+\[([ x])\][ \t]*$`, 'i');
+const TASK_MARKER_PREFIX_REG = new RegExp(String.raw`^ {0,3}(?:${MARKER})[ \t]+\[([ x])\][ \t]+`, 'i');
 
 function stripTaskTextPrefix(value: string, marker: string) {
     if (!value.startsWith(marker))
@@ -43,11 +44,7 @@ function stripSyntheticTaskMarker(item: ListItemToken, marker: string) {
     }
 }
 
-// marked >=17 keeps the GFM task marker inside the item content: a leading
-// `checkbox` token, plus the literal "[ ] " / "[x] " prefix in the first
-// paragraph's `text` for loose lists. muya renders the marker from the
-// task-list-item `checked` meta, so strip it here to avoid double-emitting it
-// on serialization.
+// Strip marked’s checkbox token and loose-list prefix because checked metadata renders the task marker.
 function stripTaskMarker(item: ListItemToken) {
     const tokens = item.tokens;
     if (!tokens || !tokens.length)
@@ -92,7 +89,7 @@ function normalizeEmptyTaskItem(item: ListItemToken) {
 
 // A run of same-kind items inside a marked list token; each run becomes one
 // muya list block, so one markdown list can expand into several runs.
-interface IListRun {
+interface IListRun extends Pick<ListToken, 'style' | 'delimiter'> {
     type: 'list';
     listType: 'order' | 'bullet' | 'task';
     raw: string;
@@ -164,7 +161,6 @@ function splitIntoRuns(
                 ...base,
                 listType: listItemType,
                 items: [item],
-                // The run keeps the number its first item had in the whole list.
                 start: typeof base.start === 'number' ? base.start + index : base.start,
             });
         }
@@ -173,24 +169,26 @@ function splitIntoRuns(
     return runs;
 }
 
-// Add `listType` to token, it's type: "order" | "bullet" | "task".
-// Add `listItemType` to list_item token. it's type: "order" | "bullet" | "task".
-// Add `bulletMarkerOrDelimiter` to list_item token. it's type: "." | ")" | "*" | "+" | "-"
-// Add `orderMarker` to ordered list_item token, the number and delimiter as written, e.g. "1." | "007." | "10)"
-//
-// GFM task-list-items apply to ordered lists too
-// (https://github.github.com/gfm/#task-list-items-extension-).
+// Add list/item discriminators and original markers, splitting mixed lists into same-kind runs.
+// Ordered task items retain GFM numbering.
 function compatibleTaskList(tokens: (Token | ListToken | ListItemToken)[] = []) {
     const results = [];
 
     for (const token of tokens) {
         if (isListToken(token)) {
             if (token.ordered === true) {
-                const { type, raw, loose, start } = token;
+                const { type, raw, loose, start, style, delimiter } = token;
                 const items = token.items as ListItemToken[];
                 results.push(
                     ...splitIntoRuns(
-                        { type, raw, ordered: true, start: firstMarkerNumber(items, start), loose },
+                        {
+                            type,
+                            raw,
+                            ordered: true,
+                            start: style ? start : firstMarkerNumber(items, start),
+                            loose,
+                            ...(style ? { style, delimiter } : {}),
+                        },
                         items.map(item => ({
                             item: item as ListItemToken,
                             listItemType: classifyOrderedItem(item as ListItemToken),
@@ -221,11 +219,7 @@ function compatibleTaskList(tokens: (Token | ListToken | ListItemToken)[] = []) 
             results.push(token);
         }
         else if (token.type === 'footnote') {
-            // The footnote extension stores its body block tokens under
-            // `tokens` (see utils/marked/extensions/footnote.ts). Without
-            // this branch a nested bullet/order/task list inside a footnote
-            // never receives a `listType`, and markdownToState produces
-            // `undefined-list` for the child state.
+            // Footnote bodies keep block tokens under tokens; process their nested lists too.
             const ft = token as { tokens?: (Token | ListToken | ListItemToken)[] };
             ft.tokens = compatibleTaskList(ft.tokens);
             results.push(token);

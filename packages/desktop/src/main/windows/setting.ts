@@ -1,7 +1,7 @@
 import path from 'path'
 import { BrowserWindow, ipcMain } from 'electron'
 import type { BrowserWindowConstructorOptions } from 'electron'
-import { electronLocalshortcut } from '@hfelix/electron-localshortcut'
+import { electronLocalshortcut } from 'common/localShortcut'
 import BaseWindow, { WindowLifecycle, WindowType, type EnvLike, type PreferenceLike } from './base'
 import type Accessor from '../app/accessor'
 import { centerWindowOptions } from './utils'
@@ -9,19 +9,11 @@ import { TITLE_BAR_HEIGHT, preferencesWinOptions, isLinux, isOsx } from '../conf
 import log from 'electron-log'
 
 class SettingWindow extends BaseWindow {
-  /**
-   * @param accessor The application accessor for application instances.
-   */
   constructor(accessor: Accessor) {
     super(accessor)
     this.type = WindowType.SETTINGS
   }
 
-  /**
-   * Creates a new setting window.
-   *
-   * @param category The settings category tab name.
-   */
   createWindow(category: string | null = null): BrowserWindow {
     const { menu: appMenu, env, keybindings, preferences } = this._accessor
     const winOptions: BrowserWindowConstructorOptions = Object.assign({}, preferencesWinOptions)
@@ -44,7 +36,6 @@ class SettingWindow extends BaseWindow {
     // setting a fixed window size.
     winOptions.resizable = true
 
-    // Enable native or custom/frameless window and titlebar
     const { titleBarStyle, theme } = preferences.getAll()
     if (!isOsx) {
       winOptions.titleBarStyle = 'default'
@@ -54,7 +45,7 @@ class SettingWindow extends BaseWindow {
     }
 
     winOptions.backgroundColor = this._getPreferredBackgroundColor(theme)
-    let win: BrowserWindow | null = (this.browserWindow = new BrowserWindow(winOptions))
+    const win = (this.browserWindow = new BrowserWindow(winOptions))
 
     win.webContents.on('did-fail-load', (_event, code, desc, url) => {
       log.error(`did-fail-load ${code} ${desc} @ ${url}`)
@@ -65,7 +56,6 @@ class SettingWindow extends BaseWindow {
 
     this.id = win.id
 
-    // Create a menu for the current window
     appMenu.addSettingMenu(win)
 
     win.once('ready-to-show', () => {
@@ -73,30 +63,34 @@ class SettingWindow extends BaseWindow {
       this.emit('window-ready')
     })
 
-    win.on('focus', () => {
+    const onFocus = (): void => {
       this.emit('window-focus')
-      win!.webContents.send('mt::window-active-status', { status: true })
-    })
+      win.webContents.send('mt::window-active-status', { status: true })
+    }
 
-    // Lost focus
-    win.on('blur', () => {
+    const onBlur = (): void => {
       this.emit('window-blur')
-      win!.webContents.send('mt::window-active-status', { status: false })
+      win.webContents.send('mt::window-active-status', { status: false })
+    }
+    win.on('focus', onFocus)
+    win.on('blur', onBlur)
+    // macOS can deliver focus/blur after closed; these listeners own a live renderer only.
+    win.once('closed', () => {
+      win.removeListener('focus', onFocus)
+      win.removeListener('blur', onBlur)
     })
 
     win.on('close', (event) => {
       this.emit('window-close')
 
       event.preventDefault()
-      ipcMain.emit('window-close-by-id', win!.id)
+      ipcMain.emit('window-close-by-id', win.id)
     })
 
-    // The window is now destroyed.
     win.on('closed', () => {
       this.emit('window-closed')
 
-      // Free window reference
-      win = null
+      this.browserWindow = null
     })
 
     this.lifecycle = WindowLifecycle.LOADING
@@ -106,7 +100,7 @@ class SettingWindow extends BaseWindow {
     const devToolsAccelerator = keybindings.getAccelerator('view.toggle-dev-tools')
     if (env.debug && devToolsAccelerator) {
       electronLocalshortcut.register(win, devToolsAccelerator, () => {
-        win!.webContents.toggleDevTools()
+        win.webContents.toggleDevTools()
       })
     }
     return win
@@ -120,7 +114,6 @@ class SettingWindow extends BaseWindow {
   ): string {
     const url = this._buildUrlWithSettings(windowId, env, userPreference)
     if (category) {
-      // Overwrite type to add category name
       url.searchParams.set('type', `${WindowType.SETTINGS}/${category}`)
     }
     return url.toString()

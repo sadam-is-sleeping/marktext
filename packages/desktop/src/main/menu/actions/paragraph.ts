@@ -1,6 +1,7 @@
 import { type BrowserWindow, type Menu, type MenuItem } from 'electron'
 import { COMMANDS } from '../../commands'
 import type { CommandManager } from '../../commands'
+import { requireSubmenu } from '../lookup'
 
 type Win = BrowserWindow | null | undefined
 
@@ -31,7 +32,7 @@ const MENU_ID_MAP: Readonly<Record<string, string>> = Object.freeze({
   taskListMenuItem: 'task',
   paragraphMenuItem: 'p',
   horizontalLineMenuItem: 'hr',
-  frontMatterMenuItem: 'frontmatter' // 'pre'
+  frontMatterMenuItem: 'frontmatter'
 })
 
 const transformEditorElement = (win: Win, type: string): void => {
@@ -104,6 +105,10 @@ export const paragraph = (win: Win): void => {
   transformEditorElement(win, 'paragraph')
 }
 
+export const githubAlert = (win: Win, type: string): void => {
+  transformEditorElement(win, `github-alert ${type}`)
+}
+
 export const quoteBlock = (win: Win): void => {
   transformEditorElement(win, 'blockquote')
 }
@@ -120,7 +125,6 @@ export const increaseHeading = (win: Win): void => {
   transformEditorElement(win, 'upgrade heading')
 }
 
-// --- Commands -------------------------------------------------------------
 
 export const loadParagraphCommands = (commandManager: CommandManager): void => {
   commandManager.add(COMMANDS.PARAGRAPH_BULLET_LIST, bulletList)
@@ -145,23 +149,20 @@ export const loadParagraphCommands = (commandManager: CommandManager): void => {
   commandManager.add(COMMANDS.PARAGRAPH_INCREASE_HEADING, increaseHeading)
 }
 
-// --- IPC events -------------------------------------------------------------
 
 // NOTE: Don't use static `getMenuItemById` here, instead request the menu by
 //       window id from `AppMenu` manager.
 
-const setParagraphMenuItemStatus = (applicationMenu: Menu, bool: boolean): void => {
-  const paragraphMenuItem = applicationMenu.getMenuItemById('paragraphMenuEntry')!
-  paragraphMenuItem.submenu!.items.forEach((item: MenuItem) => (item.enabled = bool))
+const setParagraphMenuItemStatus = (paragraphMenu: Menu, bool: boolean): void => {
+  paragraphMenu.items.forEach((item: MenuItem) => (item.enabled = bool))
 }
 
 const setMultipleStatus = (
-  applicationMenu: Menu,
+  paragraphMenu: Menu,
   list: readonly string[],
   status: boolean
 ): void => {
-  const paragraphMenuItem = applicationMenu.getMenuItemById('paragraphMenuEntry')!
-  paragraphMenuItem.submenu!.items
+  paragraphMenu.items
     .filter((item: MenuItem) => item.id && list.includes(item.id))
     .forEach((item: MenuItem) => (item.enabled = status))
 }
@@ -176,15 +177,16 @@ export interface SelectionState {
   isCodeFences?: boolean
   isCodeContent?: boolean
   hasFrontMatter?: boolean
+  alertType?: string
+  canGithubAlerts?: boolean
 }
 
 const setCheckedMenuItem = (
-  applicationMenu: Menu,
+  paragraphMenu: Menu,
   { affiliation, isTable, isLooseListItem }: SelectionState
 ): void => {
-  const paragraphMenuItem = applicationMenu.getMenuItemById('paragraphMenuEntry')!
-  paragraphMenuItem.submenu!.items.forEach((item: MenuItem) => (item.checked = false))
-  paragraphMenuItem.submenu!.items.forEach((item: MenuItem) => {
+  paragraphMenu.items.forEach((item: MenuItem) => (item.checked = false))
+  paragraphMenu.items.forEach((item: MenuItem) => {
     if (!item.id) {
       return false
     } else if (item.id === 'looseListItemMenuItem') {
@@ -207,12 +209,6 @@ const setCheckedMenuItem = (
   })
 }
 
-/**
- * Update paragraph menu entires from given state.
- *
- * @param applicationMenu The application menu instance.
- * @param state The selection information.
- */
 export const updateSelectionMenus = (
   applicationMenu: Menu,
   state: SelectionState
@@ -227,53 +223,65 @@ export const updateSelectionMenus = (
     isCodeContent
   } = state
 
-  // Reset format menu.
-  const formatMenuItem: MenuItem = applicationMenu.getMenuItemById('formatMenuItem')!
-  formatMenuItem.submenu!.items.forEach((item: MenuItem) => (item.enabled = true))
+  const formatMenu = requireSubmenu(applicationMenu, 'formatMenuItem')
+  const paragraphMenu = requireSubmenu(applicationMenu, 'paragraphMenuEntry')
+  formatMenu.items.forEach((item: MenuItem) => (item.enabled = true))
 
-  // Handle menu checked.
-  setCheckedMenuItem(applicationMenu, state)
+  setCheckedMenuItem(paragraphMenu, state)
+  const alerts = applicationMenu.getMenuItemById('githubAlertsMenuItem')
+  const syncAlerts = (): void => {
+    if (!alerts) return
+    alerts.enabled = state.canGithubAlerts === true
+    alerts.submenu?.items.forEach((item) => {
+      item.enabled = alerts.enabled
+      item.checked = item.label === state.alertType
+    })
+    if (state.alertType) {
+      const quote = applicationMenu.getMenuItemById('quoteBlockMenuItem')
+      if (quote) {
+        quote.checked = false
+      }
+    }
+  }
 
-  // Reset paragraph menu.
-  setParagraphMenuItemStatus(applicationMenu, !isDisabled)
+  setParagraphMenuItemStatus(paragraphMenu, !isDisabled)
   if (isDisabled) {
+    syncAlerts()
     return
   }
 
   if (isCodeFences) {
-    setParagraphMenuItemStatus(applicationMenu, false)
+    setParagraphMenuItemStatus(paragraphMenu, false)
 
     // Non-formattable code-like content (code/math/html/frontmatter/diagram):
     // disable every format item. Tables never reach here (they return early via
     // isDisabled) so table cells keep formatting.
-    formatMenuItem.submenu!.items.forEach((item: MenuItem) => (item.enabled = false))
+    formatMenu.items.forEach((item: MenuItem) => (item.enabled = false))
 
     // A code line is selected — re-enable the code-fence toggle.
     if (isCodeContent && Object.keys(affiliation).some((b) => /code$/.test(b))) {
-      setMultipleStatus(applicationMenu, ['codeFencesMenuItem'], true)
+      setMultipleStatus(paragraphMenu, ['codeFencesMenuItem'], true)
     }
   } else if (isMultiline) {
     // Format: link/image are meaningless across a multi-block selection.
-    formatMenuItem.submenu!.items
+    formatMenu.items
       .filter((item: MenuItem) => item.id === 'hyperlinkMenuItem' || item.id === 'imageMenuItem')
       .forEach((item: MenuItem) => (item.enabled = false))
-    // Paragraph: enable only the items that have a defined cross-block action.
-    const paragraphMenu = applicationMenu.getMenuItemById('paragraphMenuEntry')!
-    paragraphMenu.submenu!.items.forEach((item: MenuItem) => {
+    paragraphMenu.items.forEach((item: MenuItem) => {
       if (item.id) {
         item.enabled = CROSS_BLOCK_ENABLED_PARAGRAPH.includes(item.id)
       }
     })
   }
 
-  // Disable loose list item when not inside any list (bullet / ordered / task).
   if (!affiliation.ul && !affiliation.ol && !affiliation.task) {
-    setMultipleStatus(applicationMenu, ['looseListItemMenuItem'], false)
+    setMultipleStatus(paragraphMenu, ['looseListItemMenuItem'], false)
   }
 
   // Front matter may exist at most once per document; disable the menu item
   // whenever the document already has one.
   if (state.hasFrontMatter) {
-    setMultipleStatus(applicationMenu, ['frontMatterMenuItem'], false)
+    setMultipleStatus(paragraphMenu, ['frontMatterMenuItem'], false)
   }
+  syncAlerts()
 }

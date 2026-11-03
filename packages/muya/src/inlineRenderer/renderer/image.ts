@@ -1,8 +1,7 @@
 import type { VNode } from 'snabbdom';
-import type Format from '../../block/base/format';
-import type { IImageSelectionData } from '../../selection/types';
-import type { H, ImageToken, ISyntaxRenderOptions } from '../types';
+import type { TSelectableImageToken } from '../../utils/image';
 import type Renderer from './index';
+import type { H, IInlineEnvironment, IRenderBlock, ISyntaxRenderOptions } from './types';
 import DeleteIcon from '../../assets/icons/delete/2.png';
 import ImageIcon from '../../assets/icons/image/2.png';
 import ImageFailIcon from '../../assets/icons/image_fail/2.png';
@@ -33,18 +32,6 @@ function renderIcon(h: H, className: string, icon: string) {
     return h(selector, iconVNode);
 }
 
-function shouldSyncSelectedImageId(
-    selectedImage: IImageSelectionData | null,
-    src: string,
-    id: string,
-): selectedImage is IImageSelectionData {
-    return (
-        !!selectedImage
-        && selectedImage.token.attrs.src === src
-        && selectedImage.imageId !== id
-    );
-}
-
 function isSmallImage(
     naturalWidth: number | undefined,
     naturalHeight: number | undefined,
@@ -57,37 +44,34 @@ function isSmallImage(
 }
 
 function isImageSelected(
-    selectedImage: IImageSelectionData | null,
-    block: Format,
-    token: ImageToken,
-    id: string,
+    selectedImage: IInlineEnvironment['selectedImage'],
+    block: IRenderBlock,
+    token: TSelectableImageToken,
 ) {
     if (!selectedImage)
         return false;
 
-    const { imageId, block: selectedBlock, token: selectedToken } = selectedImage;
+    const { block: selectedBlock, range } = selectedImage;
 
     return (
-        imageId === `${id}_${token.range.start}`
-        && selectedBlock === block
-        && selectedToken.range.start === token.range.start
-        && selectedToken.range.end === token.range.end
+        selectedBlock === block
+        && range.start === token.range.start
+        && range.end === token.range.end
     );
 }
 
-// I don't want operate dom directly, is there any better way? need help!
 export default function image(
     this: Renderer,
-    { h, block, token }: ISyntaxRenderOptions & { token: ImageToken },
+    { h, block, token }: ISyntaxRenderOptions & { token: TSelectableImageToken },
 ) {
-    const imageSrc = getImageSrc(token.attrs.src);
-    const selectedImage = this.muya.editor.selection.image;
-    const { i18n } = this.muya;
+    const imageSrc = getImageSrc(token.attrs.src ?? '');
+    const selectedImage = this.environment.selectedImage;
+    const { translate } = this.environment;
     const data = {
         attrs: {
             'contenteditable': 'false',
-            'empty-text': i18n.t('Click to add an image'),
-            'fail-text': i18n.t('Load image failed'),
+            'empty-text': translate('Click to add an image'),
+            'fail-text': translate('Load image failed'),
         },
         dataset: {
             raw: token.raw,
@@ -98,16 +82,19 @@ export default function image(
     let naturalWidth: number | undefined;
     let naturalHeight: number | undefined;
     let resolvedUrl: string | undefined;
-    // `src` stays the plain path — it is the key the `urlMap`/cache lookups use.
+    // Resource and preview lookup use the original URL, without cache-busting parameters.
     const src = imageSrc.src;
-    const alt = token.attrs.alt;
-    const title = token.attrs.title;
+    const alt = token.attrs.alt ?? '';
+    const title = token.attrs.title ?? '';
     const width = token.attrs.width;
     const height = token.attrs.height;
 
     if (src) {
+        const attrs = Object.fromEntries(
+            Object.entries(token.attrs).filter((entry): entry is [string, string] => entry[1] !== null),
+        );
         ({ id, isSuccess, url: resolvedUrl, width: naturalWidth, height: naturalHeight }
-            = this.loadImageAsync(imageSrc, token.attrs));
+            = this.loadImageAsync(imageSrc, attrs));
     }
 
     // What the rendered <img> actually points at. For local files this is the
@@ -118,7 +105,7 @@ export default function image(
     let imgSrc = resolvedUrl ?? src;
 
     let wrapperSelector = id
-        ? `span#${isSuccess ? `${id}_${token.range.start}` : id}.${
+        ? `span#${id}.${
             CLASS_NAMES.MU_INLINE_IMAGE
         }`
         : `span.${CLASS_NAMES.MU_INLINE_IMAGE}`;
@@ -134,7 +121,7 @@ export default function image(
      * @param args
      * @returns The wrapping span VNode containing the image element.
      */
-    const renderImageContainer = (...args: VNode[]) => {
+    const renderImageContainer = (...args: (VNode | string)[]) => {
         const data = {};
         if (title) {
             Object.assign(data, {
@@ -148,13 +135,9 @@ export default function image(
     if (typeof token.attrs['data-align'] === 'string')
         wrapperSelector += `.${token.attrs['data-align']}`;
 
-    // the src image is still loading, so use the url Map base64.
-    if (this.urlMap.has(src)) {
-    // fix: it will generate a new id if the image is not loaded.
-        if (shouldSyncSelectedImageId(selectedImage, src, id))
-            selectedImage.imageId = id;
-
-        imgSrc = this.urlMap.get(src)!;
+    const preview = this.images.getPreview(src);
+    if (preview !== undefined) {
+        imgSrc = preview;
         isSuccess = true;
     }
 
@@ -163,8 +146,9 @@ export default function image(
         Object.assign(data.dataset, {
             id: alt,
         });
-        if (this.urlMap.has(alt)) {
-            imgSrc = this.urlMap.get(alt)!;
+        const uploadPreview = this.images.getPreview(alt);
+        if (uploadPreview !== undefined) {
+            imgSrc = uploadPreview;
             isSuccess = true;
         }
     }
@@ -194,13 +178,13 @@ export default function image(
         }
 
         // Add image selected class name.
-        if (isImageSelected(selectedImage, block, token, id))
+        if (isImageSelected(selectedImage, block, token))
             wrapperSelector += `.${CLASS_NAMES.MU_INLINE_IMAGE_SELECTED}`;
 
         const renderImage = () => {
             const data = {
                 props: {
-                    alt: alt.replace(/[`*{}[\]()#+\-.!_>~:|<$]/g, ''),
+                    alt,
                     src: imgSrc,
                     title,
                 },
@@ -225,11 +209,7 @@ export default function image(
             ? [
                     h(wrapperSelector, data, [
                         ...imageIcons,
-                        renderImageContainer(
-                            // An image description has inline elements as its contents.
-                            // When an image is rendered to HTML, this is used as the image’s alt attribute.
-                            renderImage(),
-                        ),
+                        renderImageContainer(renderImage()),
                     ]),
                 ]
             : [h(wrapperSelector, data, [...imageIcons, renderImageContainer()])];

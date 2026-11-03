@@ -3,14 +3,14 @@ import fsPromises from 'fs/promises'
 import { exec } from 'child_process'
 import dayjs from 'dayjs'
 import log from 'electron-log'
-import { app, BrowserWindow, clipboard, dialog, nativeTheme, ipcMain } from 'electron'
+import { app, BrowserWindow, clipboard, nativeTheme, ipcMain } from 'electron'
 import type { BrowserWindowConstructorOptions } from 'electron'
 import { isChildOfDirectory } from 'common/filesystem/paths'
-import type { IUserPreferences } from '@shared/types/preferences'
+import type { UserPreferencesPatch } from '@shared/types/preferences'
 import { isLinux, isOsx, isWindows } from '../config'
-import parseArgs from '../cli/parser'
+import parseArgs, { userArguments } from '../cli/parser'
 import { normalizeAndResolvePath } from '../filesystem'
-import { normalizeMarkdownPath } from '../filesystem/markdown'
+import { normalizeCliMarkdownPath, normalizeMarkdownPath } from '../filesystem/markdown'
 import { confirmAndTrashItem } from '../filesystem/trash'
 import { registerKeyboardListeners } from '../keyboard'
 import { selectTheme } from '../menu/actions/theme'
@@ -19,20 +19,22 @@ import registerSpellcheckerListeners from '../spellchecker'
 import { watchers } from '../utils/imagePathAutoComplement'
 import { onInternalChannel } from '../utils/internalIpc'
 import { WindowType } from '../windows/base'
-import EditorWindow from '../windows/editor'
+import { resolveExistingPath } from '../windows/projectRoots'
+import EditorWindow, { type FileOpenOptions } from '../windows/editor'
 import SettingWindow from '../windows/setting'
 import { setLanguage } from '../i18n'
 import { matchSupportedLanguage } from 'common/i18n'
 import { getNativeThemeSource, isDarkApplicationTheme } from './nativeTheme'
 import type Accessor from './accessor'
 import type WindowManager from './windowManager'
+import type { PreparedSessionWindow } from '@shared/types/applicationState'
 
 interface CliArgs {
   _: string[]
   [flag: string]: unknown
 }
 
-interface PathInfo {
+interface PathInfo extends FileOpenOptions {
   isDir: boolean
   path: string
 }
@@ -44,28 +46,19 @@ class App {
   private _openFilesTimer: ReturnType<typeof setTimeout> | null
   private _windowManager: WindowManager
   private _themeListenerRegistered: boolean
+  private _initialArgumentsConsumed = false
 
-  /**
-   * @param accessor The application accessor for application instances.
-   * @param args Parsed application arguments.
-   */
   constructor(accessor: Accessor, args: Partial<CliArgs>) {
     this._accessor = accessor
     this._args = (args as CliArgs) || ({ _: [] } as CliArgs)
     this._openFilesCache = []
     this._openFilesTimer = null
     this._windowManager = this._accessor.windowManager
-    // this.launchScreenshotWin = null // The window which call the screenshot.
-    // this.shortcutCapture = null
 
     this._listenForIpcMain()
-    // Initialize theme listener
     this._themeListenerRegistered = false
   }
 
-  /**
-   * The entry point into the application.
-   */
   init(): void {
     // Enable these features to use `backdrop-filter` css rules!
     if (isOsx) {
@@ -80,18 +73,18 @@ class App {
       // A second instance of a version that doesn't send it falls back to `argv`.
       const sent = additionalData as { argv?: unknown } | null | undefined
       const secondArgv = Array.isArray(sent?.argv) ? (sent.argv as string[]) : argv
-      const args = parseArgs(secondArgv.slice(1)) as CliArgs
+      const args = parseArgs(userArguments(secondArgv, !!process.defaultApp, app.getAppPath())) as CliArgs
+      const readOnly = args['--read-only'] === true
 
       const buf: PathInfo[] = []
       for (const pathname of args._) {
-        // Ignore all unknown flags
         if (pathname.startsWith('--')) {
           continue
         }
 
-        const info = normalizeMarkdownPath(path.resolve(workingDirectory, pathname))
+        const info = normalizeCliMarkdownPath(path.resolve(workingDirectory, pathname))
         if (info) {
-          buf.push(info as PathInfo)
+          buf.push({ ...info, ...(readOnly ? { readOnly } : {}) } as PathInfo)
         }
       }
 
@@ -116,7 +109,6 @@ class App {
     app.on('ready', this.ready)
 
     app.on('window-all-closed', () => {
-      // Close all the image path watcher
       for (const watcher of watchers.values()) {
         watcher.close()
       }
@@ -131,7 +123,7 @@ class App {
       // On OS X it's common to re-create a window in the app when the
       // dock icon is clicked and there are no other windows open.
       if (this._windowManager.windowCount === 0) {
-        this.ready()
+        this._createEditorWindow()
       }
     })
 
@@ -160,7 +152,6 @@ class App {
     try {
       let currentLanguage = this._accessor.preferences.getItem<string>('language')
 
-      // If no language is set (first start), auto-detect from the system language
       if (!currentLanguage) {
         const systemLocale = app.getLocale()
         currentLanguage = matchSupportedLanguage(systemLocale) ?? 'en'
@@ -174,7 +165,6 @@ class App {
       log.info(`Main process language initialized to: ${currentLanguage}`)
     } catch (error) {
       log.error('Failed to initialize main process language:', error)
-      // If an error occurs, use English as the default language
       setLanguage('en')
     }
   }
@@ -189,52 +179,32 @@ class App {
 
   ready = (): void => {
     const { _args: args, _openFilesCache } = this
-    const { preferences, editorBufferStore } = this._accessor
+    const { preferences } = this._accessor
 
-    // Initialize language settings (detects the system language on first start)
     this._initializeLanguage()
-    const { startUpAction, defaultDirectoryToOpen, theme } = preferences.getAll()
+    const { theme } = preferences.getAll()
     const followSystemTheme = preferences.getItem<boolean>('followSystemTheme')
-    const lastOpenedFolder = preferences.getItem<string>('lastOpenedFolder')
     const lightModeTheme = preferences.getItem<string>('lightModeTheme')
     const darkModeTheme = preferences.getItem<string>('darkModeTheme')
 
-    if (args._.length) {
+    if (!this._initialArgumentsConsumed && args._.length) {
+      const readOnly = args['--read-only'] === true
       for (const pathname of args._) {
-        // Ignore all unknown flags
         if (pathname.startsWith('--')) {
           continue
         }
 
-        const info = normalizeMarkdownPath(pathname)
+        const info = normalizeCliMarkdownPath(pathname)
         if (info) {
-          _openFilesCache.push(info as PathInfo)
+          _openFilesCache.push({ ...info, ...(readOnly ? { readOnly } : {}) } as PathInfo)
         }
       }
     }
 
-    // We should NOT restore the previous buffer or open a folder if the user just wants to double click to open a file
-    let isRestorePathway = false
-    if (_openFilesCache.length === 0) {
-      if (startUpAction === 'restoreAll') {
-        // Restore based off the previous buffer
-        isRestorePathway = true
-      } else if (startUpAction === 'folder' && defaultDirectoryToOpen) {
-        const info = normalizeMarkdownPath(defaultDirectoryToOpen)
-        if (info) {
-          _openFilesCache.unshift(info as PathInfo)
-        }
-      } else if (startUpAction === 'openLastFolder' && lastOpenedFolder) {
-        const info = normalizeMarkdownPath(lastOpenedFolder)
-        if (info) {
-          _openFilesCache.unshift(info as PathInfo)
-        }
-      }
-    }
+    this._initialArgumentsConsumed = true
 
     nativeTheme.themeSource = getNativeThemeSource({ followSystemTheme, theme })
 
-    // Apply theme at startup if "Follow system theme" is enabled
     const isDarkTheme = isDarkApplicationTheme(theme)
     const systemIsDark = nativeTheme.shouldUseDarkColors
 
@@ -248,14 +218,13 @@ class App {
 
     onInternalChannel(
       'broadcast-preferences-changed',
-      (change: Partial<IUserPreferences>) => {
+      (change: UserPreferencesPatch) => {
         const nextPreferences = {
           ...preferences.getAll(),
           ...change
         }
         nativeTheme.themeSource = getNativeThemeSource(nextPreferences)
 
-      // When followSystemTheme is enabled, immediately switch to match system
         if (change.followSystemTheme === true) {
           const systemIsDark = nativeTheme.shouldUseDarkColors
           const lightModeTheme = preferences.getItem<string>('lightModeTheme')
@@ -268,18 +237,16 @@ class App {
           selectTheme(newTheme)
           preferences.setItem('theme', newTheme)
         }
-      // When light/dark mode theme preferences change, apply immediately if following system
         if (
           preferences.getItem<boolean>('followSystemTheme') &&
         (change.lightModeTheme || change.darkModeTheme)
         ) {
           const systemIsDark = nativeTheme.shouldUseDarkColors
 
-        // Get current values, but prefer the NEW values from the change event
+        // Use newly changed theme preferences before the stored values are refreshed.
           let lightModeTheme = preferences.getItem<string>('lightModeTheme')
           let darkModeTheme = preferences.getItem<string>('darkModeTheme')
 
-        // If these preferences were just changed, use the new values from the change object
           if (change.lightModeTheme !== undefined) {
             lightModeTheme = change.lightModeTheme
           }
@@ -295,7 +262,6 @@ class App {
         }
       })
 
-    // Listen for system theme changes and auto-switch if enabled
     if (!this._themeListenerRegistered) {
       nativeTheme.on('updated', () => {
         const followSystemTheme = preferences.getItem<boolean>('followSystemTheme')
@@ -307,7 +273,6 @@ class App {
           const newTheme = systemIsDark ? darkModeTheme : lightModeTheme
           const currentTheme = preferences.getItem<string>('theme')
 
-          // Only switch if the theme actually needs to change
           if (newTheme !== currentTheme) {
             log.info(
               `System theme changed, switching to: ${newTheme} (system ${systemIsDark ? 'dark' : 'light'})`
@@ -345,29 +310,10 @@ class App {
     }
 
     const createWindow = (): void => {
-      if (isRestorePathway) {
-        // We will restore based off the previous buffer, one window per buffer store file
-        const bufferStores = editorBufferStore.getAll()
-        const bufferStoreList = Object.values(bufferStores) as Array<{
-          id: string
-          filePath: string | null
-        }>
-        if (bufferStoreList.length === 0) {
-          this._createEditorWindow()
-          return
-        }
-
-        bufferStoreList.forEach((bufferStoreInfo) => {
-          // Read the buffer store file and pass the content
-          this._createEditorWindow(null, [], [], {}, bufferStoreInfo)
-        })
-      } else if (_openFilesCache.length) {
-        // We should wipe the buffer store if not it will keep creating new windows whenever we open files via double click in the file manager
-        editorBufferStore.clearBufferStoresWithAllSaved()
-        this._openFilesToOpen()
-      } else {
-        this._createEditorWindow()
-      }
+      const host = this._accessor.sessionHost
+      const paths = _openFilesCache.splice(0)
+      void host.start(paths, prepared => this._createEditorWindow(null, [], [], {}, {}, prepared), args['--new-window'] === true)
+        .catch(error => host.report(error))
     }
 
     if (isLinux) {
@@ -384,23 +330,8 @@ class App {
       // Fallback timeout in case 'updated' never fires (no theme change)
       setTimeout(createWindowOnce, 150)
     } else {
-      // Create immediately on Windows/macOS
       createWindow()
     }
-
-    // this.shortcutCapture = new ShortcutCapture()
-    // if (process.env.NODE_ENV === 'development') {
-    //   this.shortcutCapture.dirname = path.resolve(path.join(__dirname, '../../../node_modules/shortcut-capture'))
-    // }
-    // this.shortcutCapture.on('capture', async ({ dataURL }) => {
-    //   const { screenshotFileName } = this
-    //   const image = nativeImage.createFromDataURL(dataURL)
-    //   const bufferImage = image.toPNG()
-
-    //   if (this.launchScreenshotWin) {
-    //     this.launchScreenshotWin.webContents.send('mt::screenshot-captured')
-    //     this.launchScreenshotWin = null
-    //   }
 
     //   try {
     //     // write screenshot image into screenshot folder.
@@ -430,39 +361,35 @@ class App {
     }
   }
 
-  // --- private --------------------------------
-
-  /**
-   * Creates a new editor window.
-   */
   private _createEditorWindow(
     rootDirectory: string | null = null,
     fileList: string[] = [],
     markdownList: string[] = [],
     options: Partial<BrowserWindowConstructorOptions> = {},
-    bufferStoreInfo: { id: string; filePath: string | null } | null = null
+    fileOptions: Record<string, FileOpenOptions> = {},
+    preparedSession?: PreparedSessionWindow
   ): EditorWindow {
-    const editor = new EditorWindow(this._accessor)
-    if (rootDirectory) {
-      this._accessor.preferences.setItems({ lastOpenedFolder: rootDirectory })
-    }
-    editor.createWindow(rootDirectory, fileList, markdownList, options, bufferStoreInfo)
+    const editor = new EditorWindow(this._accessor, preparedSession)
+    const nativeWindow = editor.createWindow(
+      rootDirectory,
+      fileList,
+      markdownList,
+      options,
+      fileOptions
+    )
     this._windowManager.add(editor)
     if (this._windowManager.windowCount === 1) {
-      this._accessor.menu.setActiveWindow(editor.id!)
+      this._accessor.menu.setActiveWindow(nativeWindow.id)
     }
     return editor
   }
 
-  /**
-   * Create a new setting window.
-   */
   private _createSettingWindow(category?: string | null): void {
     const setting = new SettingWindow(this._accessor)
-    setting.createWindow(category ?? null)
+    const nativeWindow = setting.createWindow(category ?? null)
     this._windowManager.add(setting)
     if (this._windowManager.windowCount === 1) {
-      this._accessor.menu.setActiveWindow(setting.id!)
+      this._accessor.menu.setActiveWindow(nativeWindow.id)
     }
   }
 
@@ -470,34 +397,36 @@ class App {
     this._openPathList(this._openFilesCache, false)
   }
 
-  /**
-   * Open the path list in the best window(s).
-   *
-   * @param pathsToOpen The path list to open.
-   * @param openFilesInSameWindow Open all files in the same window with
-   * the first directory and discard other directories.
-   */
-  private _openPathList(pathsToOpen: PathInfo[], openFilesInSameWindow: boolean = false): void {
+  /** CLI --new-window groups the explicit targets in one fresh window. */
+  private _openPathList(pathsToOpen: PathInfo[], forceNewWindow: boolean = false): void {
     const { _windowManager } = this
     const openFilesInNewWindow = this._accessor.preferences.getItem<boolean>('openFilesInNewWindow')
 
+    const fileOptions: Record<string, FileOpenOptions> = {}
     const fileSet = new Set<string>()
     const directorySet = new Set<string>()
-    for (const { isDir, path } of pathsToOpen) {
+    for (const { allowMissing, isDir, path: pathname, readOnly } of pathsToOpen) {
       if (isDir) {
-        directorySet.add(path)
+        directorySet.add(pathname)
       } else {
-        fileSet.add(path)
+        fileSet.add(pathname)
+        fileOptions[pathname] = {
+          ...fileOptions[pathname],
+          ...(allowMissing ? { allowMissing: true } : {}),
+          ...(readOnly ? { readOnly: true } : {})
+        }
       }
     }
 
-    // Filter out directories that are already opened.
     for (const window of _windowManager.windows.values()) {
-      if (window.type === WindowType.EDITOR) {
-        const { openedRootDirectory } = window as EditorWindow
-        if (openedRootDirectory && directorySet.has(openedRootDirectory)) {
-          window.bringToFront()
-          directorySet.delete(openedRootDirectory)
+      if (!forceNewWindow && window.type === WindowType.EDITOR) {
+        for (const root of (window as EditorWindow).projectRoots.roots) {
+          for (const directory of directorySet) {
+            if (resolveExistingPath(directory) === root.key) {
+              window.bringToFront()
+              directorySet.delete(directory)
+            }
+          }
         }
       }
     }
@@ -510,8 +439,7 @@ class App {
     }))
     const filesToOpen = Array.from(fileSet)
 
-    // Discard all directories except first one and add files.
-    if (openFilesInSameWindow) {
+    if (forceNewWindow) {
       if (directoriesToOpen.length) {
         directoriesToOpen[0].fileList.push(...filesToOpen)
         directoriesToOpen.length = 1
@@ -521,11 +449,9 @@ class App {
       filesToOpen.length = 0
     }
 
-    // Find the best window(s) to open the files in.
-    if (!openFilesInSameWindow && !openFilesInNewWindow) {
+    if (!forceNewWindow && !openFilesInNewWindow) {
       const isFirstWindow = _windowManager.getActiveEditorId() === null
 
-      // Prefer new directories
       for (let i = 0; i < directoriesToOpen.length; ++i) {
         const { fileList, rootDirectory } = directoriesToOpen[i]
 
@@ -550,7 +476,6 @@ class App {
         }
       }
 
-      // Find for the remaining files the best window to open the files in.
       if (isFirstWindow && directoriesToOpen.length && filesToOpen.length) {
         const { fileList } = directoriesToOpen[0]
         fileList.push(...filesToOpen)
@@ -560,7 +485,6 @@ class App {
         for (const item of windowList) {
           const { windowId, fileList } = item
 
-          // File list is empty when all files are already opened.
           if (fileList.length === 0) {
             continue
           }
@@ -568,42 +492,38 @@ class App {
           if (windowId !== null) {
             const window = _windowManager.get(windowId) as EditorWindow | undefined
             if (window) {
-              window.openTabsFromPaths(fileList)
+              window.openTabsFromPaths(fileList, fileOptions)
               window.bringToFront()
               continue
             }
             // else: fallthrough
           }
-          this._createEditorWindow(null, fileList)
+          this._createEditorWindow(null, fileList, [], {}, fileOptions)
         }
       }
 
-      // Directores are always opened in a new window if not already opened.
       for (const item of directoriesToOpen) {
         const { rootDirectory, fileList } = item
-        this._createEditorWindow(rootDirectory, fileList)
+        this._createEditorWindow(rootDirectory, fileList, [], {}, fileOptions)
       }
     } else {
-      // Open each file and directory in a new window.
 
       for (const pathname of filesToOpen) {
-        this._createEditorWindow(null, [pathname])
+        this._createEditorWindow(null, [pathname], [], {}, fileOptions)
       }
 
       for (const item of directoriesToOpen) {
         const { rootDirectory, fileList } = item
-        this._createEditorWindow(rootDirectory, fileList)
+        this._createEditorWindow(rootDirectory, fileList, [], {}, fileOptions)
       }
     }
 
-    // Empty the file list
     pathsToOpen.length = 0
   }
 
   private _openSettingsWindow(category?: string | null): void {
     const settingWins = this._windowManager.getWindowsByType(WindowType.SETTINGS)
     if (settingWins.length >= 1) {
-      // A setting window is already created
       const browserSettingWindow = settingWins[0].win.browserWindow!
       browserSettingWindow.webContents.send('settings::change-tab', category)
       if (isLinux) {
@@ -620,7 +540,6 @@ class App {
     registerKeyboardListeners()
     registerSpellcheckerListeners()
 
-    // Handle language setting requests
     ipcMain.on('mt::get-current-language', (event) => {
       const { language } = this._accessor.preferences.getAll()
       event.reply('mt::current-language', language || 'en')
@@ -632,23 +551,22 @@ class App {
 
     onInternalChannel('screen-capture', async(win: BrowserWindow) => {
       if (isOsx) {
-        // Use macOs `screencapture` command line when in macOs system.
         const screenshotFileName = await this.getScreenshotFileName()
         exec('screencapture -i -c', async(err) => {
           if (err) {
             log.error(err)
             return
           }
-          // The renderer can no longer paste the clipboard bitmap via the
-          // removed `document.execCommand('paste')`, so persist the capture to a
-          // PNG and hand the path to the renderer to insert at the cursor.
+          // Persist screenshot bitmaps and pass a file path: Chromium no longer supports programmatic paste.
           let savedPath = ''
           try {
-            const image = clipboard.readImage()
+            const items = await clipboard.read()
+            const item = items.find((entry) => entry.types.includes('image/png'))
             // `screencapture` leaves the clipboard untouched when the user
             // cancels (Esc); skip so we don't insert a stale/empty image.
-            if (!image.isEmpty()) {
-              const bufferImage = image.toPNG()
+            if (item) {
+              const blob = await item.getType('image/png')
+              const bufferImage = Buffer.from(await blob.arrayBuffer())
               await fsPromises.writeFile(screenshotFileName, bufferImage)
               savedPath = screenshotFileName
             }
@@ -676,7 +594,9 @@ class App {
         const openFilesInNewWindow =
           this._accessor.preferences.getItem<boolean>('openFilesInNewWindow')
         if (openFilesInNewWindow) {
-          this._createEditorWindow(null, [filePath])
+          this._createEditorWindow(null, [filePath], [], {}, {
+            [filePath]: options as FileOpenOptions
+          })
         } else {
           const editor = this._windowManager.get(windowId) as EditorWindow | undefined
           if (editor) {
@@ -729,8 +649,6 @@ class App {
       }
     )
 
-    // --- renderer -------------------
-
     ipcMain.on('mt::app-try-quit', () => {
       app.quit()
     })
@@ -748,19 +666,8 @@ class App {
       }
     })
 
-    ipcMain.on('mt::select-default-directory-to-open', async(e) => {
-      const { preferences } = this._accessor
-      const { defaultDirectoryToOpen } = preferences.getAll()
-      const win = BrowserWindow.fromWebContents(e.sender)
-      if (!win) return
-
-      const { filePaths } = await dialog.showOpenDialog(win, {
-        defaultPath: defaultDirectoryToOpen,
-        properties: ['openDirectory', 'createDirectory']
-      })
-      if (filePaths && filePaths[0]) {
-        preferences.setItems({ defaultDirectoryToOpen: filePaths[0] })
-      }
+    ipcMain.on('mt::open-directory-by-window-id', (_e, windowId: number, dirPath: string) => {
+      ipcMain.emit('app-open-directory-by-id', windowId, dirPath)
     })
 
     ipcMain.on('mt::open-setting-window', () => {
@@ -776,7 +683,6 @@ class App {
       const win = BrowserWindow.fromWebContents(e.sender)
       if (!win) return
       const { keybindings } = this._accessor
-      // Convert map to object
       win.webContents.send('mt::keybindings-response', Object.fromEntries(keybindings.keys))
     })
 

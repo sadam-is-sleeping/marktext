@@ -109,6 +109,9 @@ export const CLASS_NAMES = genUpper2LowerKeyHash([
     'MU_CONTAINER_ICON',
     'MU_COPY_HEADER_LINK',
     'MU_COPY_REMOVE',
+    'MU_FOLD_TOGGLE',
+    'MU_FOLDED',
+    'MU_FOLDED_CONTENT',
     'MU_DISABLE_HTML_RENDER',
     'MU_EMOJI_MARKED_TEXT',
     'MU_EMOJI_MARKER',
@@ -312,6 +315,7 @@ export const BACK_HASH: Record<string, string> = {
 };
 
 export const MUYA_DEFAULT_OPTIONS = {
+    readOnly: false,
     fontSize: 16,
     lineHeight: 1.6,
     focusMode: false,
@@ -366,6 +370,9 @@ export const MUYA_DEFAULT_OPTIONS = {
     highlightSyntax: false,
     inlineDiff: false,
     multilineBlockquote: false,
+    githubAlerts: false,
+    // pandoc's `fancy_lists`: `a.`, `IV.`, `(1)` and `b)` ordered list markers.
+    fancyLists: false,
     // Render soft line breaks as spaces instead of visual newlines.
     softNewlineAsSpace: false,
     // Move checked task list item to the end of task list.

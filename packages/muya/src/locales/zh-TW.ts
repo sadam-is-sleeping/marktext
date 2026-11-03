@@ -1,7 +1,23 @@
 export const zhTW = {
     name: 'zh-TW',
     resource: {
-    // tableTools
+        'Copied': '已複製',
+        'Copy failed': '複製失敗，請重試。',
+        'Read-only document': '唯讀文件',
+        'Document': '文件',
+        'GitHub Alerts': 'GitHub 提示區塊',
+        'GitHub Alert: NOTE': 'GitHub 提示: NOTE',
+        'GitHub Alert: TIP': 'GitHub 提示: TIP',
+        'GitHub Alert: IMPORTANT': 'GitHub 提示: IMPORTANT',
+        'GitHub Alert: WARNING': 'GitHub 提示: WARNING',
+        'GitHub Alert: CAUTION': 'GitHub 提示: CAUTION',
+        'Supplementary information': '補充說明、備註資訊',
+        'Helpful advice': '技巧、操作建議',
+        'Key information': '重要的關鍵資訊',
+        'Problems needing attention': '警告、需要注意的問題',
+        'Risks and negative outcomes': '小心、操作風險和不良後果',
+
+        // tableTools
         'Insert Row Above': '在上方插入列',
         'Insert Row Below': '在下方插入列',
         'Remove Row': '刪除所在列',
@@ -42,6 +58,8 @@ export const zhTW = {
         'Search keyword...': '搜尋關鍵字...',
         'Type / to insert...': '輸入 / 插入段落',
         'Copy anchor link to this heading': '複製此標題的錨點連結',
+        'Fold this section': '摺疊此區段',
+        'Unfold this section': '展開此區段',
         'Click to add an image': '點擊新增圖片',
         'Load image failed': '圖片載入失敗',
         // formatPicker
@@ -84,6 +102,10 @@ export const zhTW = {
         'Duplicate': '複製段落',
         'New Paragraph': '新增段落',
         'Delete': '刪除段落',
+        'Copy as': '複製為',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': '富文本',
         // imageToolbar
         'Edit Image': '編輯圖片',
         'Inline Image': '行內圖片',

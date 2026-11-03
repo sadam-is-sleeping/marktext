@@ -1,13 +1,11 @@
+import type { UserPreferences } from '@shared/types/preferences'
+import { useEditorStore } from './editor'
 import { defineStore } from 'pinia'
 import bus from '../bus'
 import { setLanguage } from '../i18n'
 
-// Finite-value unions where the runtime currently constrains the field.
-// We keep these as plain strings everywhere else to avoid forcing prematurely
-// narrow casts on consumers that read raw values from disk.
 export type EndOfLine = 'default' | 'lf' | 'crlf'
 export type TitleBarStyle = 'custom' | 'native'
-export type StartUpAction = 'restoreAll' | 'lastSession' | 'blank'
 export type TextDirection = 'ltr' | 'rtl'
 export type BulletListMarker = '*' | '+' | '-'
 export type OrderListDelimiter = '.' | ')'
@@ -20,7 +18,6 @@ export type FileSortBy = 'created' | 'modified' | 'title'
 export type FileSortOrder = 'asc' | 'desc'
 
 export interface PreferencesState {
-  // ----- General -----
   autoSave: boolean
   autoSaveDelay: number
   titleBarStyle: TitleBarStyle | string
@@ -29,17 +26,17 @@ export interface PreferencesState {
   zoom: number
   hideScrollbar: boolean
   wordWrapInToc: boolean
+  tocPosition: 'left' | 'right'
   fileSortBy: FileSortBy | string
   fileSortOrder: FileSortOrder | string
-  startUpAction: StartUpAction | string
+  defaultOpenMode: 'edit' | 'read'
+  startUpAction: UserPreferences['startUpAction']
   restoreLayoutState: boolean
   defaultDirectoryToOpen: string
-  lastOpenedFolder: string
   treePathExcludePatterns: string[]
   language: string
   showPandocConvert: boolean
 
-  // ----- Editor / typography -----
   editorFontFamily: string
   fontSize: number
   lineHeight: number
@@ -51,7 +48,6 @@ export interface PreferencesState {
   wrapCodeBlocks: boolean
   editorLineWidth: string
 
-  // ----- Markdown editing -----
   autoPairBracket: boolean
   autoPairMarkdownSyntax: boolean
   autoPairQuote: boolean
@@ -74,7 +70,7 @@ export interface PreferencesState {
   bulletListMarker: BulletListMarker | string
   orderListDelimiter: OrderListDelimiter | string
   preferHeadingStyle: PreferHeadingStyle | string
-  tabSize: number
+  tabSize: number | 'tab'
   listIndentation: number
   frontmatterType: FrontmatterType | string
   superSubScript: boolean
@@ -83,34 +79,33 @@ export interface PreferencesState {
   texMathGfm: boolean
   texMathSingleBackslash: boolean
   texMathDoubleBackslash: boolean
+  fancyLists: boolean
   highlightSyntax: boolean
   inlineDiff: boolean
   multilineBlockquote: boolean
+  githubAlerts: boolean
   isHtmlEnabled: boolean
   softNewlineAsSpace: boolean
   sequenceTheme: SequenceTheme | string
+  mermaidLightTheme: string
+  mermaidDarkTheme: string
   plantumlServer: string
 
-  // ----- Theme -----
   theme: string
   followSystemTheme: boolean
   lightModeTheme: string
   darkModeTheme: string
   customCss: string
 
-  // ----- Spellchecker -----
   spellcheckerEnabled: boolean
   spellcheckerNoUnderline: boolean
   spellcheckerLanguage: string
 
-  // ----- Side bar / tab bar visibility (persisted) -----
-  sideBarVisibility: boolean
-  tabBarVisibility: boolean
   sourceCodeModeEnabled: boolean
   openedFilesInSidebar: boolean
   autoRevealInSidebar: boolean
+  openFilesInPreviewMode: boolean
 
-  // ----- Search -----
   searchExclusions: string[]
   searchMaxFileSize: string
   searchIncludeHidden: boolean
@@ -119,12 +114,10 @@ export interface PreferencesState {
 
   watcherUsePolling: boolean
 
-  // ----- Edit modes (per-window, not persisted) -----
   typewriter: boolean
   focus: boolean
   sourceCode: boolean
 
-  // ----- User config -----
   imageFolderPath: string
   webImages: unknown[]
   cloudImages: unknown[]
@@ -157,12 +150,13 @@ export const usePreferencesStore = defineStore('preferences', {
     zoom: 1.0,
     hideScrollbar: false,
     wordWrapInToc: false,
+    tocPosition: 'left',
     fileSortBy: 'created',
     fileSortOrder: 'asc',
+    defaultOpenMode: 'edit',
     startUpAction: 'restoreAll',
     restoreLayoutState: true,
     defaultDirectoryToOpen: '',
-    lastOpenedFolder: '',
     treePathExcludePatterns: [],
     language: 'en',
     showPandocConvert: false,
@@ -209,12 +203,16 @@ export const usePreferencesStore = defineStore('preferences', {
     texMathGfm: false,
     texMathSingleBackslash: false,
     texMathDoubleBackslash: false,
+    fancyLists: false,
     highlightSyntax: false,
     inlineDiff: false,
     multilineBlockquote: false,
+    githubAlerts: false,
     isHtmlEnabled: true,
     softNewlineAsSpace: false,
     sequenceTheme: 'hand',
+    mermaidLightTheme: 'default',
+    mermaidDarkTheme: 'dark',
     plantumlServer: 'https://www.plantuml.com/plantuml',
 
     theme: 'light',
@@ -227,12 +225,10 @@ export const usePreferencesStore = defineStore('preferences', {
     spellcheckerNoUnderline: false,
     spellcheckerLanguage: 'en-US',
 
-    // Default values that are overwritten with the entries below.
-    sideBarVisibility: false,
-    tabBarVisibility: false,
     sourceCodeModeEnabled: false,
     openedFilesInSidebar: true,
     autoRevealInSidebar: true,
+    openFilesInPreviewMode: true,
 
     searchExclusions: [],
     searchMaxFileSize: '',
@@ -242,14 +238,11 @@ export const usePreferencesStore = defineStore('preferences', {
 
     watcherUsePolling: false,
 
-    // --------------------------------------------------------------------------
-
     // Edit modes of the current window (not part of persistent settings)
     typewriter: false, // typewriter mode
     focus: false,
     sourceCode: false, // source code mode
 
-    // user configration
     imageFolderPath: '',
     webImages: [],
     cloudImages: [],
@@ -275,7 +268,6 @@ export const usePreferencesStore = defineStore('preferences', {
         }
       })
 
-      // Update i18n language if language preference changed
       const lang = (preference as { language?: string }).language
       if (lang && lang !== oldLanguage) {
         setLanguage(lang)
@@ -287,6 +279,11 @@ export const usePreferencesStore = defineStore('preferences', {
     },
 
     TOGGLE_VIEW_MODE(entryName: keyof PreferencesState | string): void {
+      if (
+        (useEditorStore().currentFile?.readOnly || useEditorStore().currentFile?.modeChanging) &&
+        ['sourceCode', 'typewriter', 'focus'].includes(entryName)
+      )
+        return
       const target = this as unknown as Record<string, unknown>
       target[entryName as string] = !target[entryName as string]
     },
@@ -301,15 +298,12 @@ export const usePreferencesStore = defineStore('preferences', {
     },
 
     SET_SINGLE_PREFERENCE({ type, value }: SingleSetPreferencePayload): void {
-      // Update local state
       ;(this as unknown as Record<string, unknown>)[type as string] = value
 
-      // Update i18n language if language preference changed
       if (type === 'language' && typeof value === 'string') {
         setLanguage(value)
       }
 
-      // save to electron-store
       window.electron.ipcRenderer.send('mt::set-user-preference', { [type as string]: value })
     },
 
@@ -319,10 +313,6 @@ export const usePreferencesStore = defineStore('preferences', {
 
     SET_IMAGE_FOLDER_PATH(value?: string): void {
       window.electron.ipcRenderer.send('mt::ask-for-modify-image-folder-path', value)
-    },
-
-    SELECT_DEFAULT_DIRECTORY_TO_OPEN(): void {
-      window.electron.ipcRenderer.send('mt::select-default-directory-to-open')
     },
 
     LISTEN_FOR_VIEW(): void {
@@ -336,7 +326,7 @@ export const usePreferencesStore = defineStore('preferences', {
       })
     },
 
-    // Toggle a view option and notify main process to toggle menu item.
+    // Notify main so native menus use the updated preferences.
     LISTEN_TOGGLE_VIEW(): void {
       bus.on('view:toggle-view-entry', (entryName) => {
         const name = entryName as string

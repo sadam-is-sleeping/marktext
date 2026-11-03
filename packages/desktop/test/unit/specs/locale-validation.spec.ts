@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
+import { createI18n } from 'vue-i18n'
 
 /**
  * Desktop locale validation.
@@ -35,7 +36,6 @@ const LOCALES_DIR = path.join(__dirname, '../../../static/locales')
 const loadLocale = (lang: string): Record<string, unknown> =>
   JSON.parse(fs.readFileSync(path.join(LOCALES_DIR, `${lang}.json`), 'utf8'))
 
-// Recursively collect all leaf keys as dot-separated paths
 const collectKeys = (obj: unknown, prefix = ''): string[] => {
   if (obj === null || typeof obj !== 'object') return [prefix]
   const keys: string[] = []
@@ -50,14 +50,12 @@ const collectKeys = (obj: unknown, prefix = ''): string[] => {
   return keys
 }
 
-// Extract {placeholder} variables from a string
 const extractPlaceholders = (str: string): string[] => {
   if (typeof str !== 'string') return []
   const matches = str.match(/\{[^}]+\}/g)
   return matches ? matches.sort() : []
 }
 
-// Get a nested value by dot-separated path
 const getByPath = (obj: unknown, dotPath: string): unknown => {
   let current: unknown = obj
   for (const part of dotPath.split('.')) {
@@ -85,7 +83,7 @@ const TECHNICAL_TERMS: Array<{ path: string; mustContain: string }> = [
 
 // Not a script property — ru is Cyrillic and still keeps the English product
 // names — so membership is per-locale convention, not per-alphabet.
-const TERM_PRESERVING_LOCALES = ['de', 'es', 'fr', 'nl', 'pt', 'ru']
+const TERM_PRESERVING_LOCALES = ['de', 'es', 'fr', 'it', 'nl', 'pt', 'ru']
 
 const getAvailableLocales = (): string[] =>
   fs.readdirSync(LOCALES_DIR)
@@ -96,6 +94,31 @@ describe('desktop locale validation', () => {
   const en = loadLocale('en')
   const enKeys = collectKeys(en).sort()
   const locales = getAvailableLocales()
+
+  describe('reading mode translations', () => {
+    for (const lang of ['en', ...locales]) {
+      it(`${lang}.json renders reading messages without English fallback or compiler errors`, () => {
+        const readingMode = loadLocale(lang).readingMode as Record<string, string>
+        const english = en.readingMode as Record<string, string>
+        const i18n = createI18n({
+          legacy: false,
+          locale: lang,
+          fallbackLocale: false,
+          messages: { [lang]: { readingMode } }
+        })
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+          for (const [key, value] of Object.entries(readingMode)) {
+            expect(i18n.global.t(`readingMode.${key}`)).toBe(value)
+            if (lang !== 'en') expect(value, `${lang} readingMode.${key}`).not.toBe(english[key])
+          }
+          expect(errors).not.toHaveBeenCalled()
+        } finally {
+          errors.mockRestore()
+        }
+      })
+    }
+  })
 
   describe('key parity with en.json', () => {
     for (const lang of locales) {

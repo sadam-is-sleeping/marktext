@@ -3,7 +3,10 @@
     <div
       ref="folderEl"
       class="folder-name"
-      :style="{ 'padding-left': `${depth * 6 + 10}px` }"
+      :data-tree-path="folder.pathname"
+      data-tree-directory="true"
+      :draggable="!renameCache && !createCache.dirname"
+      :style="{ 'padding-left': `${depth * 6 + 15}px` }"
       :class="[{ active: folder.id === activeItem.id }]"
       :title="folder.pathname"
       @click="folderNameClick"
@@ -67,6 +70,7 @@ import bus from '../../bus'
 import File from './treeFile.vue'
 import { ArrowRight } from '@element-plus/icons-vue'
 import type { TreeFolderNode } from './types'
+import { useTreeRow } from './rowRegistry'
 
 const props = defineProps<{
   folder: TreeFolderNode
@@ -76,6 +80,7 @@ const props = defineProps<{
 const projectStore = useProjectStore()
 
 const folderEl = ref<HTMLDivElement | null>(null)
+useTreeRow(() => props.folder.pathname, folderEl)
 const renameInput = ref<HTMLInputElement | null>(null)
 const input = ref<HTMLInputElement | null>(null)
 
@@ -95,11 +100,7 @@ const { activeItem } = storeToRefs(projectStore)
 const { clipboard } = storeToRefs(projectStore)
 
 const handleInputFocus = (): void => {
-  // Only the folder that is the create target reacts. Expand it FIRST so the
-  // create input renders even when the folder was collapsed, then focus it on
-  // the next tick — previously the expand sat behind `if (input.value)`, which
-  // is null while collapsed, so New File on a collapsed folder did nothing
-  // (#3439).
+  // Expand the create target before waiting for its input to mount.
   if (createCache.value.dirname !== props.folder.pathname) return
   isCollapsed.value = false
   nextTick(() => {

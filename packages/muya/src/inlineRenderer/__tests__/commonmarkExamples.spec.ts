@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import type { ImageToken, LinkToken, StrongEmToken, SuperSubScriptToken, Token } from '../types';
+import type { ImageToken, LinkToken, StrongEmToken, SuperSubScriptToken, Token } from '../model/types';
 import { describe, expect, it } from 'vitest';
 import { tokenizer } from '../lexer';
 
@@ -158,7 +158,7 @@ describe('inline lexer — auto link (marktext c0853f64)', () => {
 // Defensive regression for marktext commit ad5ddbf9 (GFM example 558, PR #917):
 // the legacy muya parser used to drop the `"title"` portion of a link or image
 // destination. The new muya's `parseSrcAndTitle` in
-// inlineRenderer/linkDestination.ts already splits these, so this test locks
+// inlineRenderer/parser/linkDestination.ts already splits these, so this test locks
 // the behaviour in.
 describe('inline lexer — GFM link/image title (marktext ad5ddbf9)', () => {
     it('extracts title from a link with double-quoted title', () => {
@@ -202,7 +202,7 @@ describe('inline lexer — GFM link/image title (marktext ad5ddbf9)', () => {
 // rule, so an inline_code span ending mid-span fooled the strong rule into
 // thinking another rule extended past the closer. The fix tracked already-
 // consumed positions in an `ignoreIndex` array. The new muya's lowerPriority
-// (`inlineRenderer/utils.ts`) already has the same `ignoreIndex`, so this
+// (`inlineRenderer/parser/precedence.ts`) already has the same `ignoreIndex`, so this
 // lock-in protects against a future regression.
 describe('inline lexer — repeated bold + inline_code (marktext d937fac0 / #1071)', () => {
     it('emits a strong token for EVERY `**`-wrapped code span in a sequence', () => {
@@ -225,7 +225,7 @@ describe('inline lexer — repeated bold + inline_code (marktext d937fac0 / #107
 
 // Defensive regression for marktext commit 57af8304 (issue #1169, PR #1170):
 // link / image destinations containing parens used to consume too much,
-// eating past the real closing `)`. The new muya's `correctUrl` (utils.ts)
+// eating past the real closing `)`. The destination parser
 // cuts the tentative link back to where CommonMark's destination/title
 // grammar ends and rewrites the captured groups so `\` escapes land in the
 // right slot.
@@ -247,7 +247,7 @@ describe('inline lexer — link / image dest with parens (marktext 57af8304 / #1
     it('stops at the FIRST matching `)` when more `)` appear later on the line', () => {
         // This is the real shape of the marktext regression: greedy `(.*)` in
         // the image regexp would gobble all the way to the LAST `)`, swallowing
-        // both `first.png` and the `(parens)` text. `correctUrl` walks the
+        // both `first.png` and the `(parens)` text. The parser walks the
         // destination to the `)` that closes it so the image stops at
         // `first.png` and the rest stays as following text.
         const tokens = tokenizer('see ![alt](first.png) and also (parens) here');

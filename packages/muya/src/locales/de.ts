@@ -1,7 +1,23 @@
 export const de = {
     name: 'de',
     resource: {
-    // tableTools
+        'Copied': 'Kopiert',
+        'Copy failed': 'Kopieren fehlgeschlagen. Bitte versuchen Sie es erneut.',
+        'Read-only document': 'Schreibgeschütztes Dokument',
+        'Document': 'Dokument',
+        'GitHub Alerts': 'GitHub-Hinweise',
+        'GitHub Alert: NOTE': 'GitHub-Hinweis: NOTE',
+        'GitHub Alert: TIP': 'GitHub-Hinweis: TIP',
+        'GitHub Alert: IMPORTANT': 'GitHub-Hinweis: IMPORTANT',
+        'GitHub Alert: WARNING': 'GitHub-Hinweis: WARNING',
+        'GitHub Alert: CAUTION': 'GitHub-Hinweis: CAUTION',
+        'Supplementary information': 'Ergänzende Informationen',
+        'Helpful advice': 'Hilfreiche Tipps',
+        'Key information': 'Wichtige Informationen',
+        'Problems needing attention': 'Probleme, die Aufmerksamkeit erfordern',
+        'Risks and negative outcomes': 'Risiken und negative Folgen',
+
+        // tableTools
         'Insert Row Above': 'Zeile oberhalb einfügen',
         'Insert Row Below': 'Zeile unterhalb einfügen',
         'Remove Row': 'Zeile entfernen',
@@ -42,6 +58,8 @@ export const de = {
         'Search keyword...': 'Suchbegriff...',
         'Type / to insert...': '/ eingeben zum Einfügen...',
         'Copy anchor link to this heading': 'Ankerlink zu dieser Überschrift kopieren',
+        'Fold this section': 'Diesen Abschnitt einklappen',
+        'Unfold this section': 'Diesen Abschnitt ausklappen',
         'Click to add an image': 'Klicken, um ein Bild hinzuzufügen',
         'Load image failed': 'Bild konnte nicht geladen werden',
         // formatPicker
@@ -84,6 +102,10 @@ export const de = {
         'Duplicate': 'Duplizieren',
         'New Paragraph': 'Neuer Absatz',
         'Delete': 'Löschen',
+        'Copy as': 'Kopieren als',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': 'Rich Text',
         // imageToolbar
         'Edit Image': 'Bild bearbeiten',
         'Inline Image': 'Inline-Bild',

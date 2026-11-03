@@ -11,14 +11,7 @@ import { ScrollPage } from '../../scrollPage';
 
 const debug = logger('codeblock:');
 
-/**
- * The grammar a block with this info string will actually be highlighted with,
- * or `''` when it will render as plain text.
- *
- * Mirrors the lookup in `CodeBlockContent.update()` — the two have to agree, or
- * the setter's "did the rendering change" check reads a different answer than
- * the renderer acts on.
- */
+// Must match CodeBlockContent.update() so grammar-change detection agrees with rendering.
 function renderedGrammarFor(infoString: string): string {
     const language = firstWordOfInfo(infoString);
     if (!language)
@@ -49,17 +42,15 @@ class CodeBlock extends Parent {
 
         codeBlock.append(langInput);
         codeBlock.append(code);
+        const copyButton = (code as { copyButton?: HTMLButtonElement | null }).copyButton;
+        if (copyButton)
+            codeBlock.domNode!.appendChild(copyButton);
 
-        // Move the line-numbers gutter from .mu-code into the pre so that
-        // .mu-code's overflow (hidden/auto) does not clip the left-side gutter.
-        // The pre already has position:relative and padding-left:2.5em for this.
+        // Keep the gutter outside the code element’s clipping overflow.
         const lnWrapper = (code as { lineNumbersWrapper?: HTMLElement | null }).lineNumbersWrapper;
         if (lnWrapper) {
             codeBlock.domNode!.appendChild(lnWrapper);
-            // The gutter fills from CodeBlockContent.update(), a no-op until the
-            // tree is wired. The language-load callback below re-runs it, but
-            // language-less / unknown-language / indented blocks never load one —
-            // seed them here so first render fills the gutter regardless of language.
+            // Seed gutters after attachment: unknown or absent languages never trigger a language-load render.
             requestAnimationFrame(() => {
                 codeBlock.lastContentInDescendant()?.update();
             });
@@ -67,7 +58,7 @@ class CodeBlock extends Parent {
 
         if (lang) {
             requestAnimationFrame(() => {
-                codeBlock.lang = lang;
+                codeBlock._renderLanguage();
             });
         }
 
@@ -79,37 +70,33 @@ class CodeBlock extends Parent {
     }
 
     set lang(value) {
+        if (!this.muya.canMutate)
+            return;
         this.meta.lang = value;
 
         if (this.meta.type !== 'fenced') {
             this.meta.type = 'fenced';
-            // dispatch change to modify json state
             const diffs = diff('indented', 'fenced');
             const { path } = this;
             path.push('meta', 'type');
 
-            this.jsonState.editOperation(path, diffToTextOp(diffs));
+            this.transactions.editOperation(path, diffToTextOp(diffs));
 
             // An indented block has no fence yet, so the promoted block
             // defaults to a backtick fence and the json state gains the key.
             this.meta.fenceChar = '`';
-            this.jsonState.insertValueOperation([...this.path, 'meta', 'fenceChar'], '`');
+            this.transactions.insertValueOperation([...this.path, 'meta', 'fenceChar'], '`');
 
             operateClassName(this.domNode!, 'remove', 'mu-indented-code');
             operateClassName(this.domNode!, 'add', 'mu-fenced-code');
         }
 
-        // Render when the grammar the block is drawn with changes — including
-        // to none, which is what clearing the language or naming one Prism does
-        // not have amounts to. Those two used to render nothing at all and left
-        // the previous grammar's markup on screen (#5515).
-        //
-        // The load `status` cannot stand in for this. It reports whether the
-        // grammar reached `loadedLanguages`, i.e. whether the block *will*
-        // highlight — not whether that differs from what it already shows. The
-        // language input calls this setter on every keystroke, so typing a name
-        // Prism does not have walks a run of unknown prefixes that must render
-        // once, not once each.
+        this._renderLanguage();
+    }
+
+    private _renderLanguage() {
+        // Rerender only when the displayed grammar changes, including to plain text (#5515).
+        // Load status cannot detect this; every unknown language prefix should not rebuild the DOM.
         const rerenderIfGrammarChanged = () => {
             const grammar = renderedGrammarFor(this.meta.lang ?? '');
             if (grammar === this._renderedGrammar)
@@ -119,8 +106,8 @@ class CodeBlock extends Parent {
             this.lastContentInDescendant()?.update();
         };
 
-        // `value` is the full info string; load Prism for its first word only.
-        const language = firstWordOfInfo(value);
+        // The full info string may include attributes; Prism uses only its first word.
+        const language = firstWordOfInfo(this.meta.lang ?? '');
         if (!language) {
             rerenderIfGrammarChanged();
 

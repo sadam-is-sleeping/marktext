@@ -1,9 +1,12 @@
-import { ref } from 'vue'
+import { isReadingCommandAllowed } from 'common/commands/readingMode'
+import { useEditorStore } from './editor'
+import { ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import log from 'electron-log'
 import bus from '../bus'
 import { isMac } from '@/util'
 import { acceleratorToTokens } from '@/util/accelerator'
+import getCommandDescriptionById from '@/commands/descriptions'
 
 import staticCommands, {
   RootCommand,
@@ -15,12 +18,47 @@ type Command = CommandDescriptor
 type Root = { subcommands: Command[] }
 
 export const useCommandCenterStore = defineStore('commandCenter', () => {
+  const activeKeybindings = shallowRef<Readonly<Record<string, string>>>({})
+  const registeredCommands = new Map<string, Command>()
   const rootCommand = ref<Root>(
     new RootCommand(staticCommands as unknown as CommandDescriptor[]) as Root
   )
 
   function REGISTER_COMMAND(command: Command): void {
-    rootCommand.value.subcommands.push(command)
+    registeredCommands.set(command.id, command)
+    command.shortcut = normalizeAccelerator(getAccelerator(command.id) ?? '')
+    const index = rootCommand.value.subcommands.findIndex((entry) => entry.id === command.id)
+    if (index === -1) rootCommand.value.subcommands.push(command)
+    else rootCommand.value.subcommands[index] = command
+  }
+
+  function getAccelerator(commandId: string): string | undefined {
+    return activeKeybindings.value[commandId]
+  }
+
+  function applyShortcuts(): void {
+    for (const entry of rootCommand.value.subcommands) {
+      entry.shortcut = normalizeAccelerator(getAccelerator(entry.id) ?? '')
+    }
+  }
+
+  function UPDATE_KEYBINDINGS(bindings: Readonly<Record<string, string>>): void {
+    activeKeybindings.value = { ...bindings }
+    applyShortcuts()
+  }
+
+  async function refreshCommands(): Promise<void> {
+    const commands = await getCommandsWithDescriptions()
+    for (const command of registeredCommands.values()) {
+      const description = getCommandDescriptionById(command.id)
+      if (description !== command.id) command.description = description
+    }
+    rootCommand.value.subcommands = [
+      ...commands.filter((entry) => !registeredCommands.has(entry.id)),
+      ...registeredCommands.values()
+    ]
+    applyShortcuts()
+    SORT_COMMANDS()
   }
 
   function SORT_COMMANDS(): void {
@@ -30,46 +68,37 @@ export const useCommandCenterStore = defineStore('commandCenter', () => {
   }
 
   async function LISTEN_COMMAND_CENTER_BUS(): Promise<void> {
-    rootCommand.value.subcommands = await getCommandsWithDescriptions()
-    SORT_COMMANDS()
+    window.electron.ipcRenderer.on('mt::keybindings-response', (_e, keybindingMap) => {
+      UPDATE_KEYBINDINGS(keybindingMap)
+    })
+    window.electron.ipcRenderer.send('mt::request-keybindings')
 
-    // Listen for language changes and update command descriptions.
     bus.on('language-changed', async() => {
-      rootCommand.value.subcommands = await getCommandsWithDescriptions()
-      SORT_COMMANDS()
+      await refreshCommands()
     })
 
     bus.on('cmd::sort-commands', () => {
       SORT_COMMANDS()
     })
 
-    window.electron.ipcRenderer.on('mt::keybindings-response', (_e, keybindingMap) => {
-      const map = keybindingMap as Record<string, string>
-      const { subcommands } = rootCommand.value
-      for (const entry of subcommands) {
-        const value = map[entry.id]
-        if (value) {
-          entry.shortcut = normalizeAccelerator(value)
-        }
-      }
-    })
-
-    // Register commands that are created at runtime.
     bus.on('cmd::register-command', (command: unknown) => {
       REGISTER_COMMAND(command as Command)
     })
 
-    // Allow other components to execute commands with predefined values.
     bus.on('cmd::execute', (commandId: unknown) => {
       executeCommand(rootCommand.value, String(commandId))
     })
     window.electron.ipcRenderer.on('mt::execute-command-by-id', (_e, commandId) => {
       executeCommand(rootCommand.value, String(commandId))
     })
+    await refreshCommands()
   }
 
   return {
     rootCommand,
+    activeKeybindings,
+    getAccelerator,
+    UPDATE_KEYBINDINGS,
     REGISTER_COMMAND,
     SORT_COMMANDS,
     LISTEN_COMMAND_CENTER_BUS
@@ -77,6 +106,7 @@ export const useCommandCenterStore = defineStore('commandCenter', () => {
 })
 
 const executeCommand = (root: Root, commandId: string): void => {
+  if (useEditorStore().currentFile?.readOnly && !isReadingCommandAllowed(commandId)) return
   const { subcommands } = root
   const command = subcommands.find((c) => c.id === commandId)
   if (!command) {

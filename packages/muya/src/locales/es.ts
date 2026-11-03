@@ -1,7 +1,23 @@
 export const es = {
     name: 'es',
     resource: {
-    // tableTools
+        'Copied': 'Copiado',
+        'Copy failed': 'Error al copiar. Inténtelo de nuevo.',
+        'Read-only document': 'Documento de solo lectura',
+        'Document': 'Documento',
+        'GitHub Alerts': 'Avisos de GitHub',
+        'GitHub Alert: NOTE': 'Aviso de GitHub: NOTE',
+        'GitHub Alert: TIP': 'Aviso de GitHub: TIP',
+        'GitHub Alert: IMPORTANT': 'Aviso de GitHub: IMPORTANT',
+        'GitHub Alert: WARNING': 'Aviso de GitHub: WARNING',
+        'GitHub Alert: CAUTION': 'Aviso de GitHub: CAUTION',
+        'Supplementary information': 'Información complementaria',
+        'Helpful advice': 'Consejos útiles',
+        'Key information': 'Información clave',
+        'Problems needing attention': 'Problemas que requieren atención',
+        'Risks and negative outcomes': 'Riesgos y consecuencias negativas',
+
+        // tableTools
         'Insert Row Above': 'Insertar fila arriba',
         'Insert Row Below': 'Insertar fila abajo',
         'Remove Row': 'Eliminar fila',
@@ -42,6 +58,8 @@ export const es = {
         'Search keyword...': 'Buscar palabra clave...',
         'Type / to insert...': 'Escribe / para insertar...',
         'Copy anchor link to this heading': 'Copiar enlace de ancla a este encabezado',
+        'Fold this section': 'Plegar esta sección',
+        'Unfold this section': 'Desplegar esta sección',
         'Click to add an image': 'Haz clic para añadir una imagen',
         'Load image failed': 'Error al cargar la imagen',
         // formatPicker
@@ -84,6 +102,10 @@ export const es = {
         'Duplicate': 'Duplicar',
         'New Paragraph': 'Nuevo párrafo',
         'Delete': 'Eliminar',
+        'Copy as': 'Copiar como',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': 'Texto enriquecido',
         // imageToolbar
         'Edit Image': 'Editar imagen',
         'Inline Image': 'Imagen en línea',

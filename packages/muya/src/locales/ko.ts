@@ -1,7 +1,23 @@
 export const ko = {
     name: 'ko',
     resource: {
-    // tableTools
+        'Copied': '복사됨',
+        'Copy failed': '복사하지 못했습니다. 다시 시도하세요.',
+        'Read-only document': '읽기 전용 문서',
+        'Document': '문서',
+        'GitHub Alerts': 'GitHub 알림',
+        'GitHub Alert: NOTE': 'GitHub 알림: NOTE',
+        'GitHub Alert: TIP': 'GitHub 알림: TIP',
+        'GitHub Alert: IMPORTANT': 'GitHub 알림: IMPORTANT',
+        'GitHub Alert: WARNING': 'GitHub 알림: WARNING',
+        'GitHub Alert: CAUTION': 'GitHub 알림: CAUTION',
+        'Supplementary information': '추가 정보',
+        'Helpful advice': '유용한 조언',
+        'Key information': '중요한 정보',
+        'Problems needing attention': '주의가 필요한 문제',
+        'Risks and negative outcomes': '위험 및 부정적인 결과',
+
+        // tableTools
         'Insert Row Above': '위에 행 삽입',
         'Insert Row Below': '아래에 행 삽입',
         'Remove Row': '행 삭제',
@@ -42,6 +58,8 @@ export const ko = {
         'Search keyword...': '키워드 검색...',
         'Type / to insert...': '/ 입력하여 삽입...',
         'Copy anchor link to this heading': '이 제목의 앵커 링크 복사',
+        'Fold this section': '이 섹션 접기',
+        'Unfold this section': '이 섹션 펼치기',
         'Click to add an image': '클릭하여 이미지 추가',
         'Load image failed': '이미지 로드 실패',
         // formatPicker
@@ -84,6 +102,10 @@ export const ko = {
         'Duplicate': '단락 복제',
         'New Paragraph': '새 단락',
         'Delete': '단락 삭제',
+        'Copy as': '다른 형식으로 복사',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': '서식 있는 텍스트',
         // imageToolbar
         'Edit Image': '이미지 편집',
         'Inline Image': '인라인 이미지',

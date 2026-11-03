@@ -1,7 +1,23 @@
 export const fr = {
     name: 'fr',
     resource: {
-    // tableTools
+        'Copied': 'Copié',
+        'Copy failed': 'Échec de la copie. Veuillez réessayer.',
+        'Read-only document': 'Document en lecture seule',
+        'Document': 'Document',
+        'GitHub Alerts': 'Alertes GitHub',
+        'GitHub Alert: NOTE': 'Alerte GitHub: NOTE',
+        'GitHub Alert: TIP': 'Alerte GitHub: TIP',
+        'GitHub Alert: IMPORTANT': 'Alerte GitHub: IMPORTANT',
+        'GitHub Alert: WARNING': 'Alerte GitHub: WARNING',
+        'GitHub Alert: CAUTION': 'Alerte GitHub: CAUTION',
+        'Supplementary information': 'Informations complémentaires',
+        'Helpful advice': 'Conseils utiles',
+        'Key information': 'Informations essentielles',
+        'Problems needing attention': 'Problèmes nécessitant une attention particulière',
+        'Risks and negative outcomes': 'Risques et conséquences négatives',
+
+        // tableTools
         'Insert Row Above': 'Insérer une ligne au-dessus',
         'Insert Row Below': 'Insérer une ligne en dessous',
         'Remove Row': 'Supprimer la ligne',
@@ -42,6 +58,8 @@ export const fr = {
         'Search keyword...': 'Rechercher un mot-clé...',
         'Type / to insert...': 'Tapez / pour insérer...',
         'Copy anchor link to this heading': 'Copier le lien d\'ancrage vers ce titre',
+        'Fold this section': 'Replier cette section',
+        'Unfold this section': 'Déplier cette section',
         'Click to add an image': 'Cliquez pour ajouter une image',
         'Load image failed': 'Échec du chargement de l\'image',
         // formatPicker
@@ -84,6 +102,10 @@ export const fr = {
         'Duplicate': 'Dupliquer',
         'New Paragraph': 'Nouveau paragraphe',
         'Delete': 'Supprimer',
+        'Copy as': 'Copier en',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': 'Texte riche',
         // imageToolbar
         'Edit Image': 'Modifier l\'image',
         'Inline Image': 'Image en ligne',

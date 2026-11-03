@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from 'playwright'
-import { launchWithMarkdown, clickMenuById, waitForEditor } from './helpers'
+import { makeRoomForOutline, launchWithMarkdown, clickMenuById, waitForEditor } from './helpers'
 
 const DOC = ['# Outline', '', '## Water is H^2^O and x~i~', '', 'Body.', ''].join('\n')
 
@@ -40,13 +40,13 @@ test.describe('TOC updates live when a markdown preference changes', () => {
     const launched = await launchWithMarkdown(DOC)
     app = launched.app
     page = launched.page
+    await makeRoomForOutline(app, page)
     await waitForEditor(page)
     const sidebarVisible = await page.evaluate(() => {
       const el = document.querySelector('.side-bar') as HTMLElement | null
       return !!(el && el.offsetParent !== null)
     })
     if (!sidebarVisible) await clickMenuById(app, 'sideBarMenuItem')
-    await clickMenuById(app, 'tocMenuItem')
     await page.waitForSelector('.side-bar-toc .el-tree', { state: 'visible', timeout: 15000 })
     await page.waitForFunction(
       () => document.querySelectorAll('.side-bar-toc .el-tree-node__label').length >= 2,
@@ -60,7 +60,6 @@ test.describe('TOC updates live when a markdown preference changes', () => {
   })
 
   test('toggling superscript/subscript re-renders its outline entry', async() => {
-    // The default preference is off, so the outline shows the raw `^2^` markers.
     expect(await tocSupContent(page)).toEqual([])
     expect(await tocHasLiteralMarkers(page)).toBe(true)
 
@@ -68,7 +67,6 @@ test.describe('TOC updates live when a markdown preference changes', () => {
     await expect.poll(() => tocSupContent(page), { timeout: 8000 }).toEqual(['2'])
     await expect.poll(() => tocHasLiteralMarkers(page), { timeout: 8000 }).toBe(false)
 
-    // Turning it back off must refresh too, not just the first toggle.
     await setPreference(page, { superSubScript: false })
     await expect.poll(() => tocSupContent(page), { timeout: 8000 }).toEqual([])
     await expect.poll(() => tocHasLiteralMarkers(page), { timeout: 8000 }).toBe(true)

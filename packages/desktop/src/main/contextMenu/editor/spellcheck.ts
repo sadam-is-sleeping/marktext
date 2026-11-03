@@ -32,7 +32,6 @@ export default (
     })
   )
 
-  // Handle misspelled word if wordSuggestions is set, otherwise word is correct.
   if (isMisspelled && misspelledWord && wordSuggestions) {
     spellingSubmenu.push({
       label: t('contextMenu.addToDictionary'),
@@ -71,7 +70,7 @@ export default (
     spellingSubmenu.push({
       label: t('contextMenu.editDictionary'),
       click() {
-        ipcMain.emit('app-create-settings-window', 'spelling')
+        ipcMain.emit('app-create-settings-window', 'editor')
       }
     })
   }

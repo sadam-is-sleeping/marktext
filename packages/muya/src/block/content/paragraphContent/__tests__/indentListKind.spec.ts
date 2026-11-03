@@ -62,7 +62,7 @@ function contentByText(muya: Muya, text: string): Content {
 function indent(muya: Muya, text: string): void {
     const content = contentByText(muya, text);
     muya.editor.activeContentBlock = content;
-    content.setCursor(text.length, text.length, true);
+    content.setCursor(0, 0, true);
     const event = {
         preventDefault: vi.fn(),
         stopPropagation: vi.fn(),
@@ -70,7 +70,7 @@ function indent(muya: Muya, text: string): void {
         shiftKey: false,
     } as unknown as KeyboardEvent;
     content.tabHandler(event);
-    muya.editor.jsonState.flush();
+    muya.editor.transactions.flush();
 }
 
 const LIST_ITEM_KIND: Record<string, string> = {
@@ -79,7 +79,6 @@ const LIST_ITEM_KIND: Record<string, string> = {
     'task-list': 'task-list-item',
 };
 
-/** Every list holds only the item kind it allows. */
 function assertListsHoldTheirOwnItems(state: TState[]): void {
     for (const node of state) {
         if (!('children' in node) || !Array.isArray(node.children))
@@ -108,10 +107,6 @@ function structureOf(states: TState[]): TState[] {
     }));
 }
 
-/**
- * The state after the indent must be exactly what the parser builds from the
- * markdown it serializes to, or reopening the file would change the document.
- */
 function expectStableAcrossReopen(muya: Muya): void {
     const state = structureOf(muya.editor.jsonState.getState());
     const markdown = muya.getMarkdown();
@@ -184,7 +179,7 @@ describe('paragraphContent — Tab into a sublist of the other item kind (#5349)
 
         const active = muya.editor.activeContentBlock!;
         expect(active.text).toBe('c');
-        expect(active.getCursor()!.start.offset).toBe(1);
+        expect(active.getCursor()!.start.offset).toBe(0);
 
         indent(muya, 'd');
         const state = muya.editor.jsonState.getState();
@@ -230,7 +225,7 @@ describe('paragraphContent — Tab keeps working where the kinds already match (
         const before = muya.getMarkdown();
         indent(muya, 'c');
         muya.undo();
-        muya.editor.jsonState.flush();
+        muya.editor.transactions.flush();
 
         expect(muya.getMarkdown()).toBe(before);
     });

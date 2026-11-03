@@ -1,7 +1,23 @@
 export const pt = {
     name: 'pt',
     resource: {
-    // tableTools
+        'Copied': 'Copiado',
+        'Copy failed': 'Falha ao copiar. Tente novamente.',
+        'Read-only document': 'Documento somente leitura',
+        'Document': 'Documento',
+        'GitHub Alerts': 'Alertas do GitHub',
+        'GitHub Alert: NOTE': 'Alerta do GitHub: NOTE',
+        'GitHub Alert: TIP': 'Alerta do GitHub: TIP',
+        'GitHub Alert: IMPORTANT': 'Alerta do GitHub: IMPORTANT',
+        'GitHub Alert: WARNING': 'Alerta do GitHub: WARNING',
+        'GitHub Alert: CAUTION': 'Alerta do GitHub: CAUTION',
+        'Supplementary information': 'Informações complementares',
+        'Helpful advice': 'Dicas úteis',
+        'Key information': 'Informações essenciais',
+        'Problems needing attention': 'Problemas que precisam de atenção',
+        'Risks and negative outcomes': 'Riscos e consequências negativas',
+
+        // tableTools
         'Insert Row Above': 'Inserir linha acima',
         'Insert Row Below': 'Inserir linha abaixo',
         'Remove Row': 'Remover linha',
@@ -42,6 +58,8 @@ export const pt = {
         'Search keyword...': 'Buscar palavra-chave...',
         'Type / to insert...': 'Digite / para inserir...',
         'Copy anchor link to this heading': 'Copiar link de âncora para este título',
+        'Fold this section': 'Recolher esta seção',
+        'Unfold this section': 'Expandir esta seção',
         'Click to add an image': 'Clique para adicionar uma imagem',
         'Load image failed': 'Falha ao carregar a imagem',
         // formatPicker
@@ -84,6 +102,10 @@ export const pt = {
         'Duplicate': 'Duplicar',
         'New Paragraph': 'Novo parágrafo',
         'Delete': 'Excluir',
+        'Copy as': 'Copiar como',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': 'Rich Text',
         // imageToolbar
         'Edit Image': 'Editar imagem',
         'Inline Image': 'Imagem em linha',

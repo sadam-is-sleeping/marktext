@@ -1,7 +1,23 @@
 export const nl = {
     name: 'nl',
     resource: {
-    // tableTools
+        'Copied': 'Gekopieerd',
+        'Copy failed': 'Kopiëren mislukt. Probeer het opnieuw.',
+        'Read-only document': 'Alleen-lezen document',
+        'Document': 'Document',
+        'GitHub Alerts': 'GitHub-meldingen',
+        'GitHub Alert: NOTE': 'GitHub-melding: NOTE',
+        'GitHub Alert: TIP': 'GitHub-melding: TIP',
+        'GitHub Alert: IMPORTANT': 'GitHub-melding: IMPORTANT',
+        'GitHub Alert: WARNING': 'GitHub-melding: WARNING',
+        'GitHub Alert: CAUTION': 'GitHub-melding: CAUTION',
+        'Supplementary information': 'Aanvullende informatie',
+        'Helpful advice': 'Nuttige tips',
+        'Key information': 'Belangrijke informatie',
+        'Problems needing attention': 'Problemen die aandacht vereisen',
+        'Risks and negative outcomes': 'Risico’s en negatieve gevolgen',
+
+        // tableTools
         'Insert Row Above': 'Rij invoegen boven',
         'Insert Row Below': 'Rij invoegen onder',
         'Remove Row': 'Rij verwijderen',
@@ -81,6 +97,10 @@ export const nl = {
         'Duplicate': 'Dupliceren',
         'New Paragraph': 'Nieuwe alinea',
         'Delete': 'Verwijderen',
+        'Copy as': 'Kopiëren als',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': 'Opgemaakte tekst',
         // imageToolbar
         'Edit Image': 'Afbeelding bewerken',
         'Inline Image': 'Inline afbeelding',
@@ -111,6 +131,8 @@ export const nl = {
         'Empty Mathematical Formula': 'Lege wiskundeformule',
         // headingCopyLink
         'Copy anchor link to this heading': 'Ankerlink naar deze kop kopiëren',
+        'Fold this section': 'Deze sectie invouwen',
+        'Unfold this section': 'Deze sectie uitvouwen',
         'Click to add an image': 'Klik om een afbeelding toe te voegen',
         'Load image failed': 'Afbeelding laden mislukt',
     },

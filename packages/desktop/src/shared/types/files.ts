@@ -1,28 +1,15 @@
 // Core file/tab/document shapes shared between main and renderer.
-//
-// Concrete fields are populated as call-sites convert to TS in subsequent
-// commits. Until then, these are intentionally open structures — better an
-// imperfect surface than a placeholder that's wrong.
 
 export type LineEnding = 'lf' | 'crlf'
 
 export interface SerializedStat {
   size: number
+  birthtimeMs: number
   mtimeMs: number
+  ctimeMs: number
   isFile: boolean
   isDirectory: boolean
   isSymbolicLink?: boolean
-}
-
-export interface MarkdownDocument {
-  markdown: string
-  filename: string
-  pathname: string | null
-  encoding?: string
-  lineEnding?: LineEnding
-  adjustLineEndingOnSave?: boolean
-  trimTrailingNewline?: number
-  isMixedLineEndings?: boolean
 }
 
 export interface FileHistory {
@@ -34,8 +21,6 @@ export interface FileHistory {
   lastInitIndex?: number
 }
 
-// Individual frames pushed by Muya's history. Shape is opaque to the
-// renderer store; we only key off the id for the saved-snapshot check.
 export interface HistoryStackEntry {
   id: number | string
   [key: string]: unknown
@@ -57,19 +42,25 @@ export interface FileSearchMatches {
   index: number
   matches: unknown[]
   value: string
+  selectedText?: string
 }
 
-/**
- * Per-tab editor state — the canonical document state shape shared between
- * the renderer Pinia store, the buffered-state persistence layer, and
- * cross-process IPC payloads. Mirrors `defaultFileState` in
- * `src/renderer/src/store/help.ts`.
- */
+/** Live renderer tab state; recovery data is captured through window checkpoints. */
 export interface IFileState {
+  readOnly: boolean
+  // Preview navigation is transient and excluded from persisted sessions.
+  isPreview: boolean
+  modeChanging?: boolean
+  // Explicitly accepted raw disk version; advances conflict checks on the next checkpoint.
+  acceptedDiskSha256?: string
+  // A conflict can survive deletion, so missing and conflicting are independent states.
+  diskMissing?: boolean
+  diskConflict?: boolean
+  // A named CLI buffer can be unmodified while its target does not exist yet.
+  isPendingCreation?: boolean
   id: string
   filename: string
-  // Falsy (`''`) for untitled buffers; pre-migration this was sometimes
-  // missing entirely. Always a string at runtime now.
+  // Empty for untitled buffers; always a string at runtime.
   pathname: string
   markdown: string
   isSaved: boolean
@@ -82,18 +73,16 @@ export interface IFileState {
   wordCount: FileWordCount
   searchMatches: FileSearchMatches
   scrollTop: number
+  // Renderer-owned view state captured independently of document text.
+  tocCollapsedKeys?: string[]
+  viewState?: DocumentViewState | null
   muyaIndexCursor: unknown
   notifications: FileNotification[]
-  lastSavedHistoryId?: number
   // Muya block tree; only populated for the actively edited tab.
   blocks?: unknown
   isMixedLineEndings?: boolean
 }
 
-/**
- * Per-tab notification banner. Pushed via the editor store's
- * `pushTabNotification` action; consumed by `notifications.vue`.
- */
 export interface FileNotification {
   msg: string
   showConfirm: boolean
@@ -102,8 +91,6 @@ export interface FileNotification {
   action: (status?: unknown) => void
 }
 
-export type ITab = IFileState
-
 export interface FileChangeDetail {
   pathname: string
   type?: string
@@ -111,54 +98,16 @@ export interface FileChangeDetail {
 }
 
 export interface TabOptions {
+  readOnly?: boolean
   selected?: boolean
   /** Link fragment to reveal once the tab is active, e.g. `setup` from `other.md#setup`. */
   anchor?: string
   [key: string]: unknown
 }
 
-export interface SaveOptions {
-  // Encoding is the `FileEncoding` object at runtime (`{ encoding, isBom }`).
-  // String form is accepted for legacy callers that haven't been updated.
-  encoding?: FileEncoding | string
-  lineEnding?: LineEnding | string
-  adjustLineEndingOnSave?: boolean
-  trimTrailingNewline?: number
-}
-
-/**
- * Per-tab payload sent with `mt::close-window-confirm` / `mt::save-tabs` /
- * `mt::save-and-close-tabs` when the renderer asks main to surface a
- * "save unsaved changes?" dialog. Mirrors the runtime shape consumed by
- * `showUnsavedFilesMessage` in `src/main/menu/actions/file.ts`.
- */
-export interface UnsavedFile {
-  id: string
-  filename: string
-  pathname?: string
-  markdown: string
-  options: SaveOptions
-  defaultPath?: string
-}
-
-export interface BootstrapEditorConfig {
-  isNewWindow?: boolean
-  addBlankTab?: boolean
-  /**
-   * Raw markdown contents used to seed new untitled tabs. Main fills this
-   * from `_markdownToOpen` (e.g. stdin-piped launches and
-   * `mt::new-tab-with-content`); empty when no seed content was supplied.
-   */
-  markdownList: string[]
-  lineEnding: LineEnding
-  sideBarVisibility: boolean
-  tabBarVisibility: boolean
-  sourceCodeModeEnabled: boolean
-  preferences?: unknown
-  userKeybindings?: unknown
-  recentlyUsedFiles?: string[]
-  windowId?: number
-  [key: string]: unknown
+export interface SidebarOpenOptions extends TabOptions {
+  preview?: boolean
+  requestId?: number
 }
 
 export interface PageOptions {
@@ -172,8 +121,8 @@ export interface PageOptions {
 
 export type ExportType = 'pdf' | 'html' | 'styledHtml' | 'png' | 'jpeg'
 
-/** Current document handed to the main process for a pandoc export. */
 export interface PandocExportPayload {
+  githubAlerts?: boolean
   /** One of `PANDOC_EXPORT_FORMATS[].id`. */
   target: string
   markdown: string
@@ -188,4 +137,65 @@ export interface PandocExportPayload {
   texMathGfm: boolean
   texMathSingleBackslash: boolean
   texMathDoubleBackslash: boolean
+  fancyLists: boolean
 }
+
+/** Position in normalized editor text, independent of its disk line endings. */
+export interface SourcePosition {
+  // Both are zero-based; ch counts UTF-16 code units.
+  line: number
+  ch: number
+}
+
+/** Preserves selection direction; anchor and focus may appear in either text order. */
+export interface SourceSelection {
+  anchor: SourcePosition
+  focus: SourcePosition
+}
+
+/** Path through a reconstructed Muya block tree and the offset within that block. */
+export interface MuyaEndpoint {
+  path: Array<string | number>
+  offset: number
+}
+
+/** JSON-safe Muya selection; valid only while the captured content hash still matches. */
+export type MuyaSelection =
+  | { kind: 'text'; anchor: MuyaEndpoint; focus: MuyaEndpoint }
+  | {
+    kind: 'image'
+    path: Array<string | number>
+    range: { start: number; end: number }
+    raw: string
+  }
+  | {
+    kind: 'table'
+    tablePath: Array<string | number>
+    anchor: { row: number; column: number }
+    focus: { row: number; column: number }
+  }
+
+/** Independent rendered/source positions plus folding state for one document. */
+export interface DocumentViewState {
+  // Hash of the editor's Markdown string encoded as UTF-8, not the raw disk bytes.
+  contentSha256: string
+  sourceSelection: SourceSelection | null
+  muyaSelection: MuyaSelection | null
+  // CSS-pixel offsets in the corresponding editor scroll container.
+  sourceScrollTopPx: number
+  renderedScrollTopPx: number
+  // Heading identities, not Muya DOM or block references.
+  collapsedOutlineKeys: string[]
+}
+
+/** Save-affecting options participate in dirty detection alongside Markdown text. */
+export interface SaveFormatState {
+  encoding: FileEncoding
+  lineEnding: LineEnding
+  adjustLineEndingOnSave: boolean
+  trimTrailingNewline: 0 | 1 | 2 | 3
+}
+
+/** Raw on-disk bytes observed before editing; differs from the normalized editor hash. */
+export type DiskBaseline =
+  { exists: false } | { exists: true; sizeBytes: number; mtimeMs: number; rawSha256: string }

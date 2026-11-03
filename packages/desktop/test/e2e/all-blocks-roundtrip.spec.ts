@@ -23,8 +23,8 @@ import {
 // is covered in packages/muya/test/spec/roundTrip.spec.ts. The MISSING slice
 // is one desktop doc with all block types + the full desktop save path:
 //   editor (loaded with a real file) -> Cmd/Ctrl+S (mt::editor-ask-file-save)
-//   -> store FILE_SAVE -> mt::response-file-save -> main writeMarkdownFile
-//   -> mt::tab-saved -> the tab's unsaved dot clears.
+//   -> store FILE_SAVE -> session checkpoint/save -> main writeMarkdownFile
+//   -> document-saved acknowledgement -> the tab's unsaved dot clears.
 //
 // The fixture lives at test/e2e/data/all-blocks.md. It is written in the
 // engine's canonical serialized form (default desktop prefs: listIndentation 1,
@@ -42,8 +42,7 @@ const UNSAVED_DOT = '.editor-tabs li.unsaved'
 
 // Trigger the desktop save through the exact IPC channel the File > Save menu
 // item sends (`mt::editor-ask-file-save` -> store FILE_SAVE). The file was
-// opened from a real path so main takes the alreadyExistOnDisk branch: it
-// writes the markdown to disk and replies `mt::tab-saved`, clearing the dot.
+// opened from a real path; the session service writes it and acknowledges the saved revision.
 const save = async(app: ElectronApplication): Promise<void> => {
   await sendIpcToRenderer(app, 'mt::editor-ask-file-save')
 }
@@ -67,7 +66,6 @@ test.describe('All blocks round-trip + save byte-stability (item 39)', () => {
     app = launched.app
     page = launched.page
     await waitForMenuReady(app)
-    // Let muya finish the initial render of every block.
     await page.waitForTimeout(800)
   })
 
@@ -83,7 +81,6 @@ test.describe('All blocks round-trip + save byte-stability (item 39)', () => {
   })
 
   test('every block type renders (sanity that the fixture loaded)', async() => {
-    // Front matter + the structural block types are all present in the DOM.
     await page.waitForSelector('.editor-component h1', { state: 'attached', timeout: 10000 })
     const counts = await page.evaluate(() => {
       const root = document.querySelector('.editor-component') as HTMLElement
@@ -112,7 +109,6 @@ test.describe('All blocks round-trip + save byte-stability (item 39)', () => {
   })
 
   test('the freshly loaded doc is clean and serializes back to the original bytes', async() => {
-    // A freshly opened (unedited) file must not be marked dirty.
     expect(await isDirty(page)).toBe(false)
 
     // The engine's serialization of the loaded document equals the on-disk
@@ -148,14 +144,11 @@ test.describe('All blocks round-trip + save byte-stability (item 39)', () => {
     // the post-save state is clean and the on-disk bytes are unchanged.
     await save(app)
 
-    // The saved/clean indicator is set on the async mt::tab-saved reply.
+    // The saved indicator follows the acknowledged document revision.
     await expect.poll(() => isDirty(page), { timeout: 5000 }).toBe(false)
 
-    // The bytes written to disk equal the original fixture (no reformat on
-    // save). Poll because the disk write is async on the main side.
     await expect.poll(() => readDisk(), { timeout: 5000 }).toBe(original)
 
-    // And the in-editor serialization still matches.
     expect(await getMarkdownContent(page, app)).toBe(original)
   })
 

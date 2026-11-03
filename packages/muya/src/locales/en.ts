@@ -1,7 +1,23 @@
 export const en = {
     name: 'en',
     resource: {
-    // tableTools
+        'Copied': 'Copied',
+        'Copy failed': 'Copy failed. Please try again.',
+        'Read-only document': 'Read-only document',
+        'Document': 'Document',
+        'GitHub Alerts': 'GitHub Alerts',
+        'GitHub Alert: NOTE': 'GitHub Alert: NOTE',
+        'GitHub Alert: TIP': 'GitHub Alert: TIP',
+        'GitHub Alert: IMPORTANT': 'GitHub Alert: IMPORTANT',
+        'GitHub Alert: WARNING': 'GitHub Alert: WARNING',
+        'GitHub Alert: CAUTION': 'GitHub Alert: CAUTION',
+        'Supplementary information': 'Supplementary information',
+        'Helpful advice': 'Helpful advice',
+        'Key information': 'Key information',
+        'Problems needing attention': 'Problems needing attention',
+        'Risks and negative outcomes': 'Risks and negative outcomes',
+
+        // tableTools
         'Insert Row Above': 'Insert Row Above',
         'Insert Row Below': 'Insert Row Below',
         'Remove Row': 'Remove Row',
@@ -42,6 +58,8 @@ export const en = {
         'Search keyword...': 'Search keyword...',
         'Type / to insert...': 'Type / to insert...',
         'Copy anchor link to this heading': 'Copy anchor link to this heading',
+        'Fold this section': 'Fold this section',
+        'Unfold this section': 'Unfold this section',
         'Click to add an image': 'Click to add an image',
         'Load image failed': 'Load image failed',
         // formatPicker
@@ -84,6 +102,10 @@ export const en = {
         'Duplicate': 'Duplicate',
         'New Paragraph': 'New Paragraph',
         'Delete': 'Delete',
+        'Copy as': 'Copy as',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': 'Rich Text',
         // imageToolbar
         'Edit Image': 'Edit Image',
         'Inline Image': 'Inline Image',

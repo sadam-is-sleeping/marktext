@@ -3,7 +3,7 @@ import type { ElectronApplication, Page } from 'playwright'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { launchElectron, openProjectFolder } from './helpers'
+import { launchElectron, openProjectFolder, clickMenuById } from './helpers'
 
 // #528 — the fixture overflows the list on purpose: the folder of many files
 // sorts above the folder holding the deep file, pushing that row below the fold.
@@ -45,9 +45,6 @@ const folderHeader = (page: Page, folderPath: string) =>
 
 const tab = (page: Page, filePath: string) =>
   page.locator(`.editor-tabs .tabs-container li[title="${filePath}"]`)
-
-const filesIcon = (page: Page) =>
-  page.locator('.side-bar .left-column > ul').first().locator('li').nth(0)
 
 const sideBarWidth = (page: Page): Promise<number> =>
   page.evaluate(() => {
@@ -135,7 +132,9 @@ test.describe('#528 reveal active file in the side bar', () => {
   const fixture = createFixture()
 
   test.beforeAll(async() => {
-    const launched = await launchElectron()
+    const launched = await launchElectron(undefined, { windowLayout: { showSideBar: true, showTabBar: true },
+      preferences: { openFilesInPreviewMode: false, restoreLayoutState: true,}
+    })
     app = launched.app
     page = launched.page
     await openProject(app, page, fixture.root)
@@ -163,7 +162,6 @@ test.describe('#528 reveal active file in the side bar', () => {
     expect(await isFolderCollapsed(page, fixture.target)).toBe(false)
     await expect.poll(() => isRowVisible(page, fixture.deep)).toBe(true)
     expect(await treeScrollTop(page)).toBeGreaterThan(0)
-    // Other folders keep the state the user left them in.
     expect(await isFolderCollapsed(page, fixture.bulk)).toBe(false)
   })
 
@@ -190,8 +188,11 @@ test.describe('#528 reveal with autoRevealInSidebar turned off', () => {
   const fixture = createFixture()
 
   test.beforeAll(async() => {
-    const launched = await launchElectron(undefined, {
-      preferences: { autoRevealInSidebar: false }
+    const launched = await launchElectron(undefined, { windowLayout: { showSideBar: true, showTabBar: true },
+      preferences: {
+        restoreLayoutState: true,
+        autoRevealInSidebar: false,
+        openFilesInPreviewMode: false,}
     })
     app = launched.app
     page = launched.page
@@ -222,8 +223,8 @@ test.describe('#528 reveal with autoRevealInSidebar turned off', () => {
   test('the tab context menu reveals the file anyway', async() => {
     await clickNextPopupItem(app, 'showInSideBar')
 
-    await filesIcon(page).click()
-    await expect.poll(() => sideBarWidth(page)).toBeLessThan(60)
+    await clickMenuById(app, 'sideBarMenuItem')
+    await expect(page.locator('.side-bar')).toBeHidden()
 
     await tab(page, fixture.deep).click({ button: 'right' })
 
@@ -242,7 +243,7 @@ test.describe('#528 reveal when the project is opened after the file', () => {
   test.beforeAll(async() => {
     // The file is active before its folder becomes the project, the way a
     // restored session or "open the folder I am working in" starts out.
-    const launched = await launchElectron([fixture.deep])
+    const launched = await launchElectron([fixture.deep], { windowLayout: { showSideBar: true, showTabBar: true }, preferences: { restoreLayoutState: true,} })
     app = launched.app
     page = launched.page
     await tab(page, fixture.deep).first().waitFor({ timeout: 20000 })

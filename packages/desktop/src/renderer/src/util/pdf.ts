@@ -1,15 +1,8 @@
-// `escapeHTML`/`unescapeHTML` are migrated to @muyajs/core (identical impl).
-// The TOC anchors produced here (`#${slug}`) must match the heading `id`
-// attributes in the exported document. Now that editor.vue exports via
-// @muyajs/core (#4406) and the engine injects github-compatible heading ids
-// (#4412), this module derives its slugs from the SAME `generateGithubSlug`
-// algorithm, with the SAME `-N` document-order dedup the engine uses, so the
-// in-document TOC links resolve.
-import { escapeHTML, unescapeHTML, generateGithubSlug } from '@muyajs/core'
+import { escapeHTML, unescapeHTML } from '@muyajs/core'
 import academicTheme from '@/assets/themes/export/academic.theme.css?inline'
 import liberTheme from '@/assets/themes/export/liber.theme.css?inline'
 import { deepClone } from '../util'
-import { sanitize, EXPORT_DOMPURIFY_CONFIG } from '../util/dompurify'
+import { sanitize, EXPORT_DOMPURIFY_CONFIG, TOC_DOMPURIFY_CONFIG } from '../util/dompurify'
 
 export interface PdfCssOptions {
   type?: string
@@ -53,12 +46,10 @@ export const getCssForOptions = async(options: PdfCssOptions): Promise<string> =
     output += 'h1,h2,h3,h4,h5,h6{break-after:avoid;break-inside:avoid;}'
   }
 
-  // Auto numbering headings via CSS
   if (autoNumberingHeadings) {
     output += autoNumberingHeadingsCss
   }
 
-  // Hide front matter
   if (!showFrontMatter) {
     output += 'pre.front-matter{display:none!important;}'
   }
@@ -69,7 +60,6 @@ export const getCssForOptions = async(options: PdfCssOptions): Promise<string> =
     } else if (theme === 'liber') {
       output += liberTheme
     } else {
-      // Read theme from disk
       const { userDataPath } = window.marktext!.paths as { userDataPath: string }
       const themePath = window.path.join(userDataPath, 'themes/export', theme)
       if (await window.fileUtils.isFile(themePath)) {
@@ -78,8 +68,8 @@ export const getCssForOptions = async(options: PdfCssOptions): Promise<string> =
           const themeCSS =
             buf instanceof Uint8Array ? new TextDecoder('utf-8').decode(buf) : String(buf)
           output += themeCSS
-        } catch (_) {
-          // No-op
+        } catch {
+          // Export without the optional theme if it cannot be read.
         }
       }
     }
@@ -111,7 +101,6 @@ export const getCssForOptions = async(options: PdfCssOptions): Promise<string> =
   }
 
   if (isPrintable) {
-    // Close @page
     output += '}'
   }
   return unescapeHTML(sanitize(escapeHTML(output), EXPORT_DOMPURIFY_CONFIG))
@@ -121,7 +110,7 @@ export interface TocEntry {
   lvl: number
   content: string
   contentHtml?: string
-  slug?: string
+  slug: string
 }
 
 export interface HtmlTocOptions {
@@ -130,25 +119,32 @@ export interface HtmlTocOptions {
   [key: string]: unknown
 }
 
-// Replicate @muyajs/core's `MarkdownToHtml#_injectHeadingIds` slugging so the
-// TOC `href="#slug"` anchors target the exact ids the engine writes onto the
-// exported `<h1>..<h6>`: github-compatible base slug (falling back to
-// `heading` when the text slugs to empty), deduplicated in document order with
-// an incrementing `-N` suffix. Computed over the FULL heading list in order
-// (before the render-time filtering below) to keep the dedup sequence aligned
-// with the engine's whole-document pass.
-const assignHeadingSlugs = (tocList: TocEntry[]): void => {
-  const seen = new Set<string>()
-  for (const entry of tocList) {
-    const base = generateGithubSlug(entry.content) || 'heading'
-    let slug = base
-    let n = 1
-    while (seen.has(slug)) {
-      slug = `${base}-${n++}`
-    }
-    seen.add(slug)
-    entry.slug = slug
+// Exported inline diffs depend on .idiff styles; other source classes are removed before sanitizing.
+const EXPORT_TOC_LABEL_CONFIG = {
+  ...TOC_DOMPURIFY_CONFIG,
+  ALLOWED_TAGS: [...TOC_DOMPURIFY_CONFIG.ALLOWED_TAGS, 'ins'],
+  ALLOWED_ATTR: ['class']
+}
+
+const getTocLabel = ({ content, contentHtml }: TocEntry): string => {
+  if (contentHtml === undefined) return escapeHTML(content)
+
+  const template = document.createElement('template')
+  template.innerHTML = contentHtml
+  for (const image of template.content.querySelectorAll('img')) {
+    image.replaceWith(document.createTextNode(image.getAttribute('alt') ?? ''))
   }
+  for (const math of template.content.querySelectorAll('.katex')) {
+    math.replaceWith(document.createTextNode(math.getAttribute('aria-label') ?? math.textContent ?? ''))
+  }
+  for (const element of template.content.querySelectorAll('[class]')) {
+    const diffClass = element.matches('ins.idiff.addition')
+      ? 'idiff addition'
+      : element.matches('del.idiff.deletion') ? 'idiff deletion' : ''
+    element.removeAttribute('class')
+    if (diffClass) element.className = diffClass
+  }
+  return sanitize(template.innerHTML, EXPORT_TOC_LABEL_CONFIG)
 }
 
 const generateHtmlToc = (
@@ -169,12 +165,11 @@ const generateHtmlToc = (
   }
 
   const shifted = tocList.shift() as TocEntry
-  const { content, contentHtml, lvl, slug } = shifted
+  const { lvl, slug } = shifted
 
-  const label = contentHtml ?? content
-  let html = `<li><span><a class="toc-h${lvl}" href="#${slug}">${label}</a><span class="dots"></span></span>`
+  const label = getTocLabel(shifted)
+  let html = `<li><span><a class="toc-h${lvl}" href="#${escapeHTML(slug)}">${label}</a><span class="dots"></span></span>`
 
-  // Generate sub-items
   if (tocList.length !== 0 && tocList[0].lvl > lvl) {
     html += '<ul>' + generateHtmlToc(tocList, lvl, options) + '</ul>'
   }
@@ -185,7 +180,6 @@ const generateHtmlToc = (
 
 export const getHtmlToc = (toc: TocEntry[], options: HtmlTocOptions = {}): string => {
   const list = deepClone(toc)
-  assignHeadingSlugs(list)
   const tocList = generateHtmlToc(list, 0, options)
   if (!tocList) {
     return ''

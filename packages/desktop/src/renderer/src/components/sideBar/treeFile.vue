@@ -3,7 +3,10 @@
     ref="fileEl"
     :title="file.pathname"
     class="side-bar-file"
-    :style="{ 'padding-left': `${depth * 6 + 10}px`, opacity: file.isMarkdown ? 1 : 0.75 }"
+    :data-tree-path="file.pathname"
+    data-tree-directory="false"
+    :draggable="!renameCache && !projectStore.createCache.dirname"
+    :style="{ 'padding-left': `${depth * 6 + 15}px`, opacity: file.isMarkdown ? 1 : 0.75 }"
     :class="[
       { current: currentFile?.pathname === file.pathname, active: file.id === activeItem.id }
     ]"
@@ -25,15 +28,16 @@
 </template>
 
 <script setup lang="ts">
-import { inject, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, onMounted, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useProjectStore } from '@/store/project'
 import { useEditorStore } from '@/store/editor'
+import { usePreferencesStore } from '@/store/preferences'
 import FileIcon from './icon.vue'
 import { showContextMenu } from '../../contextMenu/sideBar'
 import bus from '../../bus'
 import { renameSelectionEnd } from './renameKey'
-import { TREE_ROW_REGISTRY_KEY, toRowKey, type TreeRowRegistry } from './rowRegistry'
+import { useTreeRow } from './rowRegistry'
 import type { TreeFileNode } from './types'
 
 const props = defineProps<{
@@ -43,20 +47,12 @@ const props = defineProps<{
 
 const projectStore = useProjectStore()
 const editorStore = useEditorStore()
+const preferencesStore = usePreferencesStore()
 
 const fileEl = ref<HTMLDivElement | null>(null)
 const renameInput = ref<HTMLInputElement | null>(null)
 
-const rowRegistry = inject<TreeRowRegistry | null>(TREE_ROW_REGISTRY_KEY, null)
-
-watch(
-  () => props.file.pathname,
-  (pathname, previous) => {
-    if (!rowRegistry) return
-    if (previous) rowRegistry.delete(toRowKey(previous))
-    if (fileEl.value) rowRegistry.set(toRowKey(pathname), fileEl.value)
-  }
-)
+useTreeRow(() => props.file.pathname, fileEl)
 
 const { renameCache } = storeToRefs(projectStore)
 const { nameInputValue } = storeToRefs(projectStore)
@@ -73,6 +69,7 @@ const handleFileClick = (event: MouseEvent): void => {
   if (!isMarkdown) return
   const openedTab = tabs.value.find((f) => window.fileUtils.isSamePathSync(f.pathname, pathname))
   if (openedTab) {
+    editorStore.CANCEL_PENDING_SIDEBAR_OPEN()
     if (currentFile.value?.pathname === openedTab.pathname) {
       return
     }
@@ -80,8 +77,10 @@ const handleFileClick = (event: MouseEvent): void => {
     // Restoring the tab's caret pulls DOM focus into the editor.
     bus.emit('SIDEBAR::focus-tree')
   } else {
-    editorStore.SET_OPEN_INTENT(pathname, false)
-    window.electron.ipcRenderer.send('mt::open-file', pathname)
+    const preview = preferencesStore.openFilesInPreviewMode
+    const requestId = editorStore.BEGIN_SIDEBAR_OPEN(pathname, preview)
+    if (requestId == null) return
+    window.electron.ipcRenderer.send('mt::open-file', pathname, { preview, requestId })
   }
 }
 
@@ -107,7 +106,6 @@ const rename = (): void => {
 
 onMounted(() => {
   if (fileEl.value) {
-    rowRegistry?.set(toRowKey(props.file.pathname), fileEl.value)
     fileEl.value.addEventListener('contextmenu', (event) => {
       event.preventDefault()
       projectStore.CHANGE_ACTIVE_ITEM(props.file)
@@ -118,9 +116,6 @@ onMounted(() => {
   bus.on('SIDEBAR::show-rename-input', focusRenameInput)
 })
 
-onBeforeUnmount(() => {
-  rowRegistry?.delete(toRowKey(props.file.pathname))
-})
 </script>
 
 <style scoped>

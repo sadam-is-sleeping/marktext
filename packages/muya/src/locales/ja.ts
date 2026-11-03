@@ -1,7 +1,23 @@
 export const ja = {
     name: 'ja',
     resource: {
-    // tableTools
+        'Copied': 'コピーしました',
+        'Copy failed': 'コピーに失敗しました。もう一度お試しください。',
+        'Read-only document': '読み取り専用ドキュメント',
+        'Document': 'ドキュメント',
+        'GitHub Alerts': 'GitHub アラート',
+        'GitHub Alert: NOTE': 'GitHub アラート: NOTE',
+        'GitHub Alert: TIP': 'GitHub アラート: TIP',
+        'GitHub Alert: IMPORTANT': 'GitHub アラート: IMPORTANT',
+        'GitHub Alert: WARNING': 'GitHub アラート: WARNING',
+        'GitHub Alert: CAUTION': 'GitHub アラート: CAUTION',
+        'Supplementary information': '補足情報',
+        'Helpful advice': '役立つヒント',
+        'Key information': '重要な情報',
+        'Problems needing attention': '注意が必要な問題',
+        'Risks and negative outcomes': 'リスクや悪影響',
+
+        // tableTools
         'Insert Row Above': '上へ行を挿入する',
         'Insert Row Below': '下へ行を挿入する',
         'Remove Row': '行を削除する',
@@ -42,6 +58,8 @@ export const ja = {
         'Search keyword...': 'キーワードを検索する...',
         'Type / to insert...': '段落を入力 /挿入する',
         'Copy anchor link to this heading': 'この見出しへのアンカーリンクをコピー',
+        'Fold this section': 'このセクションを折りたたむ',
+        'Unfold this section': 'このセクションを展開する',
         'Click to add an image': 'クリックして画像を追加',
         'Load image failed': '画像の読み込みに失敗しました',
         // formatPicker
@@ -84,6 +102,10 @@ export const ja = {
         'Duplicate': '段落をコピーする',
         'New Paragraph': '段落を新規作成',
         'Delete': '段落を削除する',
+        'Copy as': '形式を指定してコピー',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': 'リッチテキスト',
         // imageToolbar
         'Edit Image': '画像を編集する',
         'Inline Image': '行内画像',

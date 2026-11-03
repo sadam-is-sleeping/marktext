@@ -1,7 +1,23 @@
 export const ru = {
     name: 'ru',
     resource: {
-    // tableTools
+        'Copied': 'Скопировано',
+        'Copy failed': 'Не удалось скопировать. Повторите попытку.',
+        'Read-only document': 'Документ только для чтения',
+        'Document': 'Документ',
+        'GitHub Alerts': 'Оповещения GitHub',
+        'GitHub Alert: NOTE': 'Оповещение GitHub: NOTE',
+        'GitHub Alert: TIP': 'Оповещение GitHub: TIP',
+        'GitHub Alert: IMPORTANT': 'Оповещение GitHub: IMPORTANT',
+        'GitHub Alert: WARNING': 'Оповещение GitHub: WARNING',
+        'GitHub Alert: CAUTION': 'Оповещение GitHub: CAUTION',
+        'Supplementary information': 'Дополнительная информация',
+        'Helpful advice': 'Полезные советы',
+        'Key information': 'Ключевая информация',
+        'Problems needing attention': 'Проблемы, требующие внимания',
+        'Risks and negative outcomes': 'Риски и негативные последствия',
+
+        // tableTools
         'Insert Row Above': 'Вставить строку выше',
         'Insert Row Below': 'Вставить строку ниже',
         'Remove Row': 'Удалить строку',
@@ -42,6 +58,8 @@ export const ru = {
         'Search keyword...': 'Поиск...',
         'Type / to insert...': 'Введите / для вставки...',
         'Copy anchor link to this heading': 'Копировать ссылку на заголовок',
+        'Fold this section': 'Свернуть этот раздел',
+        'Unfold this section': 'Развернуть этот раздел',
         'Click to add an image': 'Нажмите, чтобы добавить изображение',
         'Load image failed': 'Не удалось загрузить изображение',
         // formatPicker
@@ -84,6 +102,10 @@ export const ru = {
         'Duplicate': 'Дублировать',
         'New Paragraph': 'Новый абзац',
         'Delete': 'Удалить',
+        'Copy as': 'Копировать как',
+        'Markdown': 'Markdown',
+        'HTML': 'HTML',
+        'Rich Text': 'С форматированием',
         // imageToolbar
         'Edit Image': 'Изменить изображение',
         'Inline Image': 'Встроенное изображение',

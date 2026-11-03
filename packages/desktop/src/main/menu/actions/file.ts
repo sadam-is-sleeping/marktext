@@ -1,4 +1,5 @@
-import { rename as fsRename } from 'fs-extra'
+
+import { stat } from 'fs/promises'
 import path from 'path'
 import {
   BrowserWindow,
@@ -7,19 +8,24 @@ import {
   shell,
   ipcMain,
   type IpcMainEvent,
-  type MenuItem
+  type MenuItem,
+  type WebContents
 } from 'electron'
 import log from 'electron-log'
-import { isDirectory, isFile, exists } from 'common/filesystem'
-import { MARKDOWN_EXTENSIONS, isDangerousExecutableFile, isMarkdownFile } from 'common/filesystem/paths'
+import { isDirectory, isFile } from 'common/filesystem'
+import {
+  MARKDOWN_EXTENSIONS,
+  isDangerousExecutableFile,
+  isMarkdownFile
+} from 'common/filesystem/paths'
 import { checkUpdates, userSetting } from './marktext'
-import { showTabBar } from './view'
 import { COMMANDS } from '../../commands'
 import type { CommandManager } from '../../commands'
 import { EXTENSION_HASN, PANDOC_EXTENSIONS, URL_REG } from '../../config'
 import { normalizeAndResolvePath, resolveLocalLinkTarget, writeFile } from '../../filesystem'
-import { writeMarkdownFile } from '../../filesystem/markdown'
-import { getPath, getRecommendTitleFromMarkdownString } from '../../utils'
+
+import { documentWrites } from '../../filesystem/documentWrites'
+import { getPath } from '../../utils'
 import pandoc, {
   PANDOC_EXPORT_FORMATS,
   formatLinksMedia,
@@ -30,7 +36,14 @@ import pandoc, {
   shouldMirrorMedia
 } from '../../utils/pandoc'
 import { t, getCurrentLanguage } from '../../i18n'
-import type { PandocExportPayload, TabOptions, UnsavedFile } from '@shared/types/files'
+import type { PandocExportPayload, TabOptions } from '@shared/types/files'
+
+export interface ManagedFileActions {
+  rename(id: string, pathname: string): Promise<void>
+  move(id: string): Promise<void>
+}
+export type ManagedFileActionsProvider = (sender: WebContents) => ManagedFileActions | undefined
+let managedFileActions: ManagedFileActionsProvider = () => undefined
 
 type Win = BrowserWindow | null | undefined
 
@@ -40,10 +53,6 @@ interface PageOptions {
   pageSizeHeight?: number
   isLandscape?: boolean
 }
-
-// TODO(refactor): "save" and "save as" should be moved to the editor window (editor.js) and
-// the renderer should communicate only with the editor window for file relevant stuff.
-// E.g. "mt::save-tabs" --> "mt::window-save-tabs$wid:<windowId>"
 
 const getExportExtensionFilter = (type: string): Electron.FileFilter[] | undefined => {
   if (type === 'pdf') {
@@ -62,7 +71,6 @@ const getExportExtensionFilter = (type: string): Electron.FileFilter[] | undefin
     ]
   }
 
-  // Allow all extensions.
   return undefined
 }
 
@@ -95,7 +103,6 @@ interface ExportPayload {
 const sanitizeFilename = (name?: string): string =>
   (name || '').replace(/[/\\:*?"<>|]/g, '-').trim() || 'Untitled'
 
-// Handle the export response from renderer process.
 const handleResponseForExport = async(e: IpcMainEvent, payload: ExportPayload): Promise<void> => {
   const { type, content, pathname, title, pageOptions } = payload
   const win = BrowserWindow.fromWebContents(e.sender)
@@ -114,11 +121,9 @@ const handleResponseForExport = async(e: IpcMainEvent, payload: ExportPayload): 
 
   if (filePath && !canceled) {
     try {
+      await assertExportDestination(pathname, filePath)
       if (type === 'pdf') {
-        // Build a clickable bookmark/outline tree from the document's h1-h6
-        // headings so exported PDFs have a navigation pane (#2989). The outline
-        // is derived from the tagged-PDF structure tree, so generateTaggedPDF is
-        // required — generateDocumentOutline alone produces no outline.
+        // Generate PDF bookmarks from tagged h1–h6 structure (#2989).
         const options: Electron.PrintToPDFOptions = {
           printBackground: true,
           generateTaggedPDF: true,
@@ -127,12 +132,12 @@ const handleResponseForExport = async(e: IpcMainEvent, payload: ExportPayload): 
         Object.assign(options, getPdfPageOptions(pageOptions))
         const data = await win.webContents.printToPDF(options)
         removePrintServiceFromWindow(win)
-        await writeFile(filePath, data, extension!, 'binary')
+        await writeFile(filePath, data, extension, 'binary')
       } else {
         if (!content) {
           throw new Error('No HTML content found.')
         }
-        await writeFile(filePath, content, extension!, 'utf8')
+        await writeFile(filePath, content, extension, 'utf8')
       }
       win.webContents.send('mt::export-success', { type, filePath })
     } catch (err) {
@@ -146,7 +151,6 @@ const handleResponseForExport = async(e: IpcMainEvent, payload: ExportPayload): 
       })
     }
   } else {
-    // User canceled save dialog
     if (type === 'pdf') {
       removePrintServiceFromWindow(win)
     }
@@ -190,11 +194,13 @@ const handlePandocExport = async(e: IpcMainEvent, payload: PandocExportPayload):
     title,
     pathname,
     superSubScript,
+    githubAlerts,
     footnote,
     texMathDollars,
     texMathGfm,
     texMathSingleBackslash,
-    texMathDoubleBackslash
+    texMathDoubleBackslash,
+    fancyLists
   } = payload
   // The save dialog and pandoc's link resolution both need the document's folder.
   const sourceDir = pathname ? path.dirname(pathname) : undefined
@@ -207,18 +213,20 @@ const handlePandocExport = async(e: IpcMainEvent, payload: PandocExportPayload):
       filters: [{ name: format.label, extensions: [format.extension.slice(1)] }]
     })
     if (canceled || !chosen || win.isDestroyed()) return
-    // What comes back is the user's answer, "replace this one" included.
     filePath = chosen
+    await assertExportDestination(pathname, filePath)
     // The reader is built once the export is certain: naming `tex_math_gfm` needs pandoc
     // to have answered `--list-extensions`, and a cancelled dialog should not pay for it.
     const reader = getPandocReader(
       {
         superSubScript: superSubScript === true,
+        githubAlerts: githubAlerts === true,
         footnotes: footnote === true,
         texMathDollars: texMathDollars === true,
         texMathGfm: texMathGfm === true,
         texMathSingleBackslash: texMathSingleBackslash === true,
-        texMathDoubleBackslash: texMathDoubleBackslash === true
+        texMathDoubleBackslash: texMathDoubleBackslash === true,
+        fancyLists: fancyLists === true
       },
       await getReaderExtensions()
     )
@@ -238,9 +246,7 @@ const handlePandocExport = async(e: IpcMainEvent, payload: PandocExportPayload):
       }
     })
 
-    // Exit code 0 is not a clean conversion: an image pandoc could not fetch becomes its
-    // alt text with a warning. The summary is the guard — a lone newline is truthy but
-    // shows nothing — and it goes first so one click dismisses it.
+    // Pandoc can exit successfully after replacing unreadable images with alt text; surface its nonblank warnings.
     const message = summarizePandocWarnings(warnings)
     if (message && !win.isDestroyed()) {
       log.warn(`pandoc export warnings for ${filePath}:`, warnings)
@@ -278,108 +284,6 @@ const handleResponseForPrint = async(e: IpcMainEvent): Promise<void> => {
   })
 }
 
-const handleResponseForSave = async(
-  e: IpcMainEvent,
-  id: string,
-  filename: string,
-  pathname: string | undefined,
-  markdown: string,
-  options: UnsavedFile['options'],
-  defaultPath?: string
-): Promise<string | void> => {
-  const win = BrowserWindow.fromWebContents(e.sender)
-  if (!win) {
-    return Promise.resolve()
-  }
-  let recommendFilename = getRecommendTitleFromMarkdownString(markdown)
-  if (!recommendFilename) {
-    recommendFilename = filename || 'Untitled'
-  }
-
-  // If the file doesn't exist on disk add it to the recently used documents later
-  // and execute file from filesystem watcher for a short time. The file may exists
-  // on disk nevertheless but is already tracked by MarkText.
-  const alreadyExistOnDisk = !!pathname
-
-  let filePath = pathname
-
-  if (!filePath) {
-    const { filePath: dialogPath, canceled } = await dialog.showSaveDialog(win, {
-      defaultPath: path.join(defaultPath || getPath('documents'), `${recommendFilename}.md`)
-    })
-
-    if (dialogPath && !canceled) {
-      filePath = dialogPath
-    }
-  }
-
-  // Save dialog canceled by user - no error.
-  if (!filePath) {
-    return Promise.resolve()
-  }
-
-  filePath = path.resolve(filePath)
-  const extension = path.extname(filePath) || '.md'
-  filePath = !filePath.endsWith(extension) ? (filePath += extension) : filePath
-  // The original JS passed `win` here; writeMarkdownFile only takes 3 args
-  // (the 4th was silently ignored). Drop it explicitly under strict mode.
-  // The IPC `SaveOptions` has every field optional, but writeMarkdownFile
-  // requires the strict `MarkdownDocumentOptions` shape — the renderer always
-  // populates every field for the unsaved-file dialog payload, so the cast
-  // is safe at this seam.
-  return writeMarkdownFile(filePath, markdown, options as Parameters<typeof writeMarkdownFile>[2])
-    .then(() => {
-      if (!alreadyExistOnDisk) {
-        ipcMain.emit('window-add-file-path', win.id, filePath)
-        ipcMain.emit('menu-add-recently-used', filePath)
-
-        const newFilename = path.basename(filePath!)
-        win.webContents.send('mt::set-pathname', { id, pathname: filePath, filename: newFilename })
-      } else {
-        ipcMain.emit('window-file-saved', win.id, filePath)
-        win.webContents.send('mt::tab-saved', id)
-      }
-      return id
-    })
-    .catch((err: unknown) => {
-      log.error('Error while saving:', err)
-      const msg = err instanceof Error ? err.message : String(err)
-      win.webContents.send('mt::tab-save-failure', id, msg)
-    })
-}
-
-const showUnsavedFilesMessage = async(
-  win: BrowserWindow,
-  files: UnsavedFile[]
-): Promise<{ needSave: boolean } | null> => {
-  const { response } = await dialog.showMessageBox(win, {
-    type: 'warning',
-    buttons: [t('dialog.save'), t('dialog.dontSave'), t('dialog.cancel')],
-    defaultId: 0,
-    message: t('dialog.saveChanges', {
-      count: files.length,
-      type: files.length === 1 ? t('dialog.file') : t('dialog.files'),
-      files: files.map((f) => f.filename).join('\n')
-    }),
-    detail: t('dialog.changesWillBeLost'),
-    cancelId: 2,
-    noLink: true
-  })
-
-  switch (response) {
-    case 0:
-      return new Promise((resolve) => {
-        setTimeout(() => {
-          resolve({ needSave: true })
-        })
-      })
-    case 1:
-      return { needSave: false }
-    default:
-      return null
-  }
-}
-
 const noticePandocNotFound = (win: BrowserWindow, titleKey = 'dialog.importWarning'): void => {
   win.webContents.send('mt::pandoc-not-exists', {
     title: t(titleKey),
@@ -399,187 +303,8 @@ const openPandocFile = async(windowId: number, pathname: string): Promise<void> 
 }
 
 const removePrintServiceFromWindow = (win: BrowserWindow): void => {
-  // remove print service content and restore GUI
   win.webContents.send('mt::print-service-clearup')
 }
-
-// --- events -----------------------------------
-
-ipcMain.on('mt::save-tabs', (e, unsavedFiles: UnsavedFile[]) => {
-  Promise.all(
-    unsavedFiles.map((file) =>
-      handleResponseForSave(
-        e,
-        file.id,
-        file.filename,
-        file.pathname,
-        file.markdown,
-        file.options,
-        file.defaultPath
-      )
-    )
-  ).catch(log.error)
-})
-
-ipcMain.on('mt::save-and-close-tabs', async(e, unsavedFiles: UnsavedFile[]) => {
-  const win = BrowserWindow.fromWebContents(e.sender)
-  if (!win) {
-    return
-  }
-  const userResult = await showUnsavedFilesMessage(win, unsavedFiles)
-  if (!userResult) {
-    return
-  }
-
-  const { needSave } = userResult
-  if (needSave) {
-    Promise.all(
-      unsavedFiles.map((file) =>
-        handleResponseForSave(
-          e,
-          file.id,
-          file.filename,
-          file.pathname,
-          file.markdown,
-          file.options,
-          file.defaultPath
-        )
-      )
-    )
-      .then((arr) => {
-        const tabIds = arr.filter((id): id is string => id != null)
-        win.webContents.send('mt::force-close-tabs-by-id', tabIds)
-      })
-      .catch((err: unknown) => {
-        log.error('Error while save all:', err)
-      })
-  } else {
-    const tabIds = unsavedFiles.map((f) => f.id)
-    win.webContents.send('mt::force-close-tabs-by-id', tabIds)
-  }
-})
-
-ipcMain.on(
-  'mt::response-file-save-as',
-  async(
-    e: IpcMainEvent,
-    id: string,
-    filename: string,
-    pathname: string | undefined,
-    markdown: string,
-    options: UnsavedFile['options'],
-    defaultPath?: string
-  ) => {
-    const win = BrowserWindow.fromWebContents(e.sender)
-    if (!win) {
-      return
-    }
-    let recommendFilename = getRecommendTitleFromMarkdownString(markdown)
-    if (!recommendFilename) {
-      recommendFilename = filename || 'Untitled'
-    }
-
-    // If the file doesn't exist on disk add it to the recently used documents later
-    // and execute file from filesystem watcher for a short time. The file may exists
-    // on disk nevertheless but is already tracked by MarkText.
-    const alreadyExistOnDisk = !!pathname
-
-    const { filePath: dialogFilePath, canceled } = await dialog.showSaveDialog(win, {
-      defaultPath:
-        pathname || path.join(defaultPath || getPath('documents'), `${recommendFilename}.md`)
-    })
-    let filePath = dialogFilePath
-
-    if (filePath && !canceled) {
-      filePath = path.resolve(filePath)
-      writeMarkdownFile(filePath, markdown, options as Parameters<typeof writeMarkdownFile>[2])
-        .then(() => {
-          if (!alreadyExistOnDisk) {
-            ipcMain.emit('window-add-file-path', win.id, filePath)
-            ipcMain.emit('menu-add-recently-used', filePath)
-
-            const newFilename = path.basename(filePath!)
-            win.webContents.send('mt::set-pathname', {
-              id,
-              pathname: filePath,
-              filename: newFilename
-            })
-          } else if (pathname !== filePath) {
-            // Update window file list and watcher.
-            ipcMain.emit('window-change-file-path', win.id, filePath, pathname)
-
-            const newFilename = path.basename(filePath!)
-            win.webContents.send('mt::set-pathname', {
-              id,
-              pathname: filePath,
-              filename: newFilename
-            })
-          } else {
-            ipcMain.emit('window-file-saved', win.id, filePath)
-            win.webContents.send('mt::tab-saved', id)
-          }
-        })
-        .catch((err: unknown) => {
-          log.error('Error while save as:', err)
-          const msg = err instanceof Error ? err.message : String(err)
-          win.webContents.send('mt::tab-save-failure', id, msg)
-        })
-    }
-  }
-)
-
-ipcMain.on('mt::close-window-confirm', async(e, unsavedFiles: UnsavedFile[]) => {
-  const win = BrowserWindow.fromWebContents(e.sender)
-  if (!win) {
-    return
-  }
-  const userResult = await showUnsavedFilesMessage(win, unsavedFiles)
-  if (!userResult) {
-    return
-  }
-
-  const { needSave } = userResult
-  if (needSave) {
-    Promise.all(
-      unsavedFiles.map((file) =>
-        handleResponseForSave(
-          e,
-          file.id,
-          file.filename,
-          file.pathname,
-          file.markdown,
-          file.options,
-          file.defaultPath
-        )
-      )
-    )
-      .then(() => {
-        ipcMain.emit('window-close-by-id', win.id)
-      })
-      .catch((err: unknown) => {
-        log.error('Error while saving before quit:', err)
-
-        const msg = err instanceof Error ? err.message : String(err)
-        // Notify user about the problem.
-        dialog
-          .showMessageBox(win, {
-            type: 'error',
-            buttons: [t('dialog.close'), t('dialog.keepOpen')],
-            message: t('dialog.saveFailure'),
-            detail: msg
-          })
-          .then(({ response }) => {
-            if (win.id && response === 0) {
-              ipcMain.emit('window-close-by-id', win.id)
-            }
-          })
-      })
-  } else {
-    ipcMain.emit('window-close-by-id', win.id)
-  }
-})
-
-ipcMain.on('mt::response-file-save', handleResponseForSave as Parameters<typeof ipcMain.on>[1])
 
 ipcMain.on('mt::response-export', handleResponseForExport as Parameters<typeof ipcMain.on>[1])
 
@@ -598,7 +323,6 @@ ipcMain.on('mt::window::drop', async(e, fileList: string[]) => {
       continue
     }
 
-    // Try to import the file
     if (PANDOC_EXTENSIONS.some((ext: string) => file.endsWith(ext))) {
       const existsPandoc = await pandoc.exists()
       if (!existsPandoc) {
@@ -617,99 +341,31 @@ interface RenamePayload {
   newPathname: string
 }
 
-ipcMain.on('mt::rename', async(e, { id, pathname, newPathname }: RenamePayload) => {
-  if (pathname === newPathname) return
-  const win = BrowserWindow.fromWebContents(e.sender)
-  if (!win) {
-    return
-  }
-
-  const doRename = (): void => {
-    fsRename(pathname, newPathname, (err: NodeJS.ErrnoException | null) => {
-      if (err) {
-        log.error(`mt::rename: Cannot rename "${pathname}" to "${newPathname}".\n${err.stack}`)
-        return
-      }
-
-      ipcMain.emit('window-change-file-path', win.id, newPathname, pathname)
-      e.sender.send('mt::set-pathname', {
-        id,
-        pathname: newPathname,
-        filename: path.basename(newPathname)
-      })
-    })
-  }
-
-  if (!(await exists(newPathname))) {
-    doRename()
-  } else {
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'warning',
-      buttons: [t('dialog.replace'), t('dialog.cancel')],
-      defaultId: 1,
-      message: t('dialog.fileExists', { filename: path.basename(newPathname) }),
-      cancelId: 1,
-      noLink: true
-    })
-
-    if (response === 0) {
-      doRename()
-    }
-  }
+ipcMain.on('mt::rename', async(e, { id, newPathname }: RenamePayload) => {
+  const operations = managedFileActions(e.sender)
+  if (operations) await operations.rename(id, newPathname)
 })
 
-ipcMain.on(
-  'mt::response-file-move-to',
-  async(e, { id, pathname }: { id: string; pathname: string }) => {
-    const win = BrowserWindow.fromWebContents(e.sender)
-    if (!win) {
-      return
-    }
-    const { filePath, canceled } = await dialog.showSaveDialog(win, {
-      buttonLabel: 'Move to',
-      nameFieldLabel: 'Filename:',
-      defaultPath: pathname
-    })
+ipcMain.on('mt::response-file-move-to', async(e, { id }: { id: string; pathname: string }) => {
+  const operations = managedFileActions(e.sender)
+  if (operations) await operations.move(id)
+})
 
-    if (filePath && !canceled) {
-      fsRename(pathname, filePath, (err: NodeJS.ErrnoException | null) => {
-        if (err) {
-          log.error(`mt::rename: Cannot rename "${pathname}" to "${filePath}".\n${err.stack}`)
-          return
-        }
+ipcMain.on('mt::ask-for-open-project-in-sidebar', event => {
+  addFolder(BrowserWindow.fromWebContents(event.sender))
+})
 
-        ipcMain.emit('window-change-file-path', win.id, filePath, pathname)
-        e.sender.send('mt::set-pathname', {
-          id,
-          pathname: filePath,
-          filename: path.basename(filePath)
-        })
-      })
-    }
-  }
-)
-
-ipcMain.on('mt::ask-for-open-project-in-sidebar', async(e) => {
-  const win = BrowserWindow.fromWebContents(e.sender)
-  if (!win) {
-    return
-  }
-  const { filePaths } = await dialog.showOpenDialog(win, {
-    properties: ['openDirectory', 'createDirectory']
-  })
-
-  if (filePaths && filePaths[0]) {
-    const resolvedPath = normalizeAndResolvePath(filePaths[0])
-    ipcMain.emit('app-open-directory-by-id', win.id, resolvedPath, true)
-  }
+ipcMain.on('mt::cmd-add-folder', event => {
+  addFolder(BrowserWindow.fromWebContents(event.sender))
 })
 
 interface FormatLinkPayload {
   data: { href?: string; text?: string }
   dirname?: string
+  readOnly?: boolean
 }
 
-ipcMain.on('mt::format-link-click', async(e, { data, dirname }: FormatLinkPayload) => {
+ipcMain.on('mt::format-link-click', async(e, { data, dirname, readOnly }: FormatLinkPayload) => {
   if (!data || (!data.href && !data.text)) {
     return
   }
@@ -721,7 +377,6 @@ ipcMain.on('mt::format-link-click', async(e, { data, dirname }: FormatLinkPayloa
   const rawUrl = data.href || data.text!
   const urlCandidate = rawUrl.replace(/^<(.+)>$/, '$1') // Replace any <> CommonMark #489
   if (urlCandidate === rawUrl) {
-    // No <> found, no spaces should be allowed
     if (/\s/.test(rawUrl)) {
       win.webContents.send('mt::show-notification', {
         title: 'Links cannot contain spaces',
@@ -737,7 +392,6 @@ ipcMain.on('mt::format-link-click', async(e, { data, dirname }: FormatLinkPayloa
     shell.openExternal(urlCandidate)
     return
   } else if (/^[a-z0-9]+:\/\//i.test(urlCandidate)) {
-    // Prevent other URLs.
     return
   }
 
@@ -746,7 +400,7 @@ ipcMain.on('mt::format-link-click', async(e, { data, dirname }: FormatLinkPayloa
     if (isMarkdownFile(pathname)) {
       const innerWin = BrowserWindow.fromWebContents(e.sender)
       if (innerWin) {
-        openFileOrFolder(innerWin, pathname, { anchor })
+        openFileOrFolder(innerWin, pathname, { anchor, readOnly })
       }
     } else {
       // A link in an untrusted document could point at a co-located script or
@@ -770,8 +424,6 @@ ipcMain.on('mt::format-link-click', async(e, { data, dirname }: FormatLinkPayloa
     }
   }
 })
-
-// --- commands -------------------------------------
 
 ipcMain.on('mt::cmd-open-file', (e) => {
   const win = BrowserWindow.fromWebContents(e.sender)
@@ -801,16 +453,13 @@ ipcMain.on('mt::cmd-import-file', (e) => {
   }
 })
 
-// --- menu -------------------------------------
-
 export const exportFile = (win: Win, type: string): void => {
   if (win && win.webContents) {
     win.webContents.send('mt::show-export-dialog', type)
   }
 }
 
-// Convert the current document with pandoc. Unlike `exportFile` (HTML/PDF in the renderer)
-// this needs the markdown source and a file target, which the reply carries.
+// Pandoc needs Markdown and an output path; renderer HTML/PDF export uses rendered HTML instead.
 export const exportWithPandoc = async(win: Win, target: string): Promise<void> => {
   if (!win || !win.webContents) return
   if (!(await pandoc.exists())) return noticePandocNotFound(win, 'dialog.exportWarning')
@@ -868,6 +517,29 @@ export const openFile = async(win: BrowserWindow | null): Promise<void> => {
   }
 }
 
+const folderDialogs = new Set<number>()
+
+export const addFolder = async(win: Win): Promise<void> => {
+  if (!win || folderDialogs.has(win.id)) return
+  folderDialogs.add(win.id)
+  try {
+    const { filePaths } = await dialog.showOpenDialog(win, {
+      title: t('menu.file.addFolder'),
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (!win.isDestroyed() && filePaths?.[0]) {
+      ipcMain.emit('app-add-directory-by-id', win.id, filePaths[0])
+    }
+  } catch (error) {
+    log.error('Unable to choose a project folder:', error)
+    if (!win.isDestroyed()) win.webContents.send('mt::show-notification', {
+      title: t('menu.file.addFolder'), type: 'error', message: String(error)
+    })
+  } finally {
+    folderDialogs.delete(win.id)
+  }
+}
+
 export const openFolder = async(win: BrowserWindow | null): Promise<void> => {
   if (!win) {
     return
@@ -899,7 +571,6 @@ export const openFileOrFolder = (
 export const newBlankTab = (win: Win): void => {
   if (win && win.webContents) {
     win.webContents.send('mt::new-untitled-tab')
-    showTabBar(win)
   }
 }
 
@@ -958,9 +629,11 @@ export const clearRecentlyUsed = (): void => {
   ipcMain.emit('menu-clear-recently-used')
 }
 
-// --- Commands -------------------------------------------------------------
-
-export const loadFileCommands = (commandManager: CommandManager): void => {
+export const loadFileCommands = (
+  commandManager: CommandManager,
+  getManagedActions: ManagedFileActionsProvider = () => undefined
+): void => {
+  managedFileActions = getManagedActions
   commandManager.add(COMMANDS.FILE_CHECK_UPDATE, checkUpdates)
   commandManager.add(COMMANDS.FILE_CLOSE_TAB, closeTab)
   commandManager.add(COMMANDS.FILE_CLOSE_WINDOW, closeWindow)
@@ -971,6 +644,7 @@ export const loadFileCommands = (commandManager: CommandManager): void => {
   commandManager.add(COMMANDS.FILE_NEW_TAB, newBlankTab)
   commandManager.add(COMMANDS.FILE_OPEN_FILE, openFile)
   commandManager.add(COMMANDS.FILE_OPEN_FOLDER, openFolder)
+  commandManager.add(COMMANDS.FILE_ADD_FOLDER, addFolder)
   commandManager.add(COMMANDS.FILE_PREFERENCES, userSetting)
   commandManager.add(COMMANDS.FILE_PRINT, printDocument)
   commandManager.add(COMMANDS.FILE_QUIT, app.quit)
@@ -979,3 +653,43 @@ export const loadFileCommands = (commandManager: CommandManager): void => {
   commandManager.add(COMMANDS.FILE_SAVE_AS, saveAs)
   commandManager.add(COMMANDS.FILE_EXPORT_FILE_PDF, exportPDF)
 }
+
+const documentOwners = new Set<number>()
+function registerDocumentOwner(sender: WebContents): void {
+  if (documentOwners.has(sender.id)) return
+  documentOwners.add(sender.id)
+  sender.once('destroyed', () => {
+    documentOwners.delete(sender.id)
+    documentWrites.clearOwner(sender.id)
+  })
+}
+ipcMain.handle('mt::set-document-read-only', async(event, tabId: string, readOnly: boolean) => {
+  if (typeof tabId !== 'string' || typeof readOnly !== 'boolean')
+    throw new Error('Invalid document mode')
+  const owner = event.sender.id
+  registerDocumentOwner(event.sender)
+  await documentWrites.setReadOnly(owner, tabId, readOnly)
+})
+
+async function assertExportDestination(
+  source: string | undefined,
+  destination: string
+): Promise<void> {
+  if (!source) return
+  if (path.resolve(source) === path.resolve(destination))
+    throw new Error(t('readingMode.exportSource'))
+  const [left, right] = await Promise.allSettled([stat(source), stat(destination)])
+  if (
+    left.status === 'fulfilled' &&
+    right.status === 'fulfilled' &&
+    left.value.dev === right.value.dev &&
+    left.value.ino === right.value.ino
+  ) {
+    throw new Error(t('readingMode.exportSource'))
+  }
+}
+
+ipcMain.on('mt::forget-document', (event, tabId: string) => {
+  registerDocumentOwner(event.sender)
+  documentWrites.forget(event.sender.id, tabId)
+})

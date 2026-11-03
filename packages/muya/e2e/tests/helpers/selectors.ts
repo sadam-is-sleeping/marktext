@@ -18,12 +18,16 @@ export const editor = {
     paragraphContent: '.mu-paragraph-content',
     listItem: '.mu-list-item',
     atxHeading: '.mu-atx-heading',
+    foldToggle: '.mu-fold-toggle',
+    headingCopyLink: '.mu-copy-header-link',
+    foldedContent: '.mu-folded-content',
     setextHeading: '.mu-setext-heading',
     // A Shift+Enter soft line break inside a Format leaf renders as a
     // `<span.mu-soft-line-break>` wrapping a literal `\n`. Source of truth:
     // packages/muya/src/inlineRenderer/renderer/softLineBreak.ts +
     // CLASS_NAMES.MU_SOFT_LINE_BREAK in packages/muya/src/config/index.ts.
     softLineBreak: '.mu-soft-line-break',
+    hardLineBreak: '.mu-hard-line-break',
     hardLineBreakSpace: '.mu-hard-line-break-space',
     blockQuote: '.mu-block-quote',
     bulletList: '.mu-bullet-list',
@@ -32,6 +36,10 @@ export const editor = {
     taskListItem: '.mu-task-list-item',
     thematicBreak: '.mu-thematic-break',
     codeBlock: '.mu-code-block',
+    inlineCode: 'code.mu-inline-rule',
+    hiddenSyntax: '.mu-hide',
+    inlineDiffAddition: 'ins.mu-inline-diff-addition',
+    inlineDiffDeletion: 'del.mu-inline-diff-deletion',
     fenceCode: '.mu-fence-code',
     // The leaf node that holds the actual code text inside a code block.
     // Prism highlight `<span class="token …">` runs are appended here.
@@ -85,6 +93,7 @@ export const editor = {
     // is the actual `<u>`, `<mark>`, `<sup>`, `<sub>` or `<ruby>` element.
     rawHtml: '.mu-raw-html',
     htmlTagMarker: 'span.mu-html-tag',
+    htmlEscape: '.mu-html-escape',
 } as const;
 
 // Float root class names confirmed against the `const name = 'mu-...'` lines

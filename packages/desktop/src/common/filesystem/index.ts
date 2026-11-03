@@ -1,11 +1,9 @@
+import { createHash } from 'node:crypto'
 import { access } from 'fs/promises'
 import { accessSync, constants, lstatSync, readlinkSync, statSync } from 'fs'
 import { resolve, dirname } from 'path'
 import { ensureDirSync as fsExtraEnsureDirSync } from 'fs-extra'
 
-/**
- * Test whether or not the given path exists.
- */
 export const exists = async(p: string): Promise<boolean> => {
   try {
     await access(p)
@@ -15,9 +13,6 @@ export const exists = async(p: string): Promise<boolean> => {
   }
 }
 
-/**
- * Ensure that a directory exists.
- */
 export const ensureDirSync = (dirPath: string): void => {
   try {
     fsExtraEnsureDirSync(dirPath)
@@ -114,3 +109,6 @@ export const isSymbolicLink = (filepath: string): boolean => {
     return false
   }
 }
+
+export const contentSha256 = (content: string | Uint8Array): string =>
+  createHash('sha256').update(content).digest('hex')

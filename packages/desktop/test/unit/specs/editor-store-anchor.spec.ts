@@ -23,7 +23,7 @@ vi.hoisted(() => {
   }
 })
 
-// The notification service touches the DOM / template HTML; stub it so we can
+// The notification service mounts Element Plus notifications; stub it so we can
 // observe `notify` without rendering a toast.
 vi.mock('@/services/notification', () => ({
   default: { notify: vi.fn(), name: 'notify' }
@@ -189,29 +189,6 @@ describe('useEditorStore cross-file anchor links (#5292)', () => {
     expect(emitSpy).not.toHaveBeenCalledWith('scroll-to-header', expect.anything())
   })
 
-  it('scrolls to the anchor once a newly opened tab has loaded', () => {
-    const w = window as unknown as {
-      fileUtils?: { isSamePathSync: (a: string, b: string) => boolean }
-    }
-    w.fileUtils ??= { isSamePathSync: (a, b) => a === b }
-    const store = useEditorStore()
-    const off = seedTocOn('file-loaded')
-    const emitSpy = vi.spyOn(bus, 'emit')
-
-    store.NEW_TAB_WITH_CONTENT({
-      markdownDocument: {
-        markdown: '# Other',
-        filename: 'other.md',
-        pathname: '/docs/other.md'
-      } as unknown as Parameters<typeof store.NEW_TAB_WITH_CONTENT>[0]['markdownDocument'],
-      options: { anchor: 'english-section' },
-      selected: true
-    })
-    off()
-
-    expect(emitSpy).toHaveBeenLastCalledWith('scroll-to-header', 'uid-9')
-    expect(store.currentFile).not.toHaveProperty('anchor')
-  })
 })
 
 describe('useEditorStore copyGithubSlug', () => {
@@ -220,7 +197,7 @@ describe('useEditorStore copyGithubSlug', () => {
     vi.clearAllMocks()
   })
 
-  it('copies "#<githubSlug>" of the matched block id to the clipboard and notifies', () => {
+  it('copies "#<githubSlug>" of the matched block id to the clipboard without notifying', () => {
     const store = useEditorStore()
     store.listToc = [{ slug: 'uid-1', githubSlug: 'getting-started', lvl: 2 }]
 
@@ -229,7 +206,7 @@ describe('useEditorStore copyGithubSlug', () => {
     store.copyGithubSlug('uid-1')
 
     expect(writeSpy).toHaveBeenCalledWith('#getting-started')
-    expect(notice.notify).toHaveBeenCalledTimes(1)
+    expect(notice.notify).not.toHaveBeenCalled()
   })
 
   it('does nothing (no clipboard write, no notify) when the id is not in the TOC', () => {

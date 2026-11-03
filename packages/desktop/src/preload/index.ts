@@ -17,7 +17,8 @@ import type {
   IpcSyncChannels,
   IpcMainEventChannels,
   BootInfo,
-  SaveDialogRequest
+  SaveDialogRequest,
+  ClipboardImageWriteOptions
 } from '@shared/types/ipc'
 
 type RendererEventListener<K extends keyof IpcMainEventChannels> = (
@@ -76,10 +77,16 @@ const shellAPI = {
 }
 
 const clipboardAPI = {
-  writeText: (text: string) => send('mt::clipboard::write-text', text),
+  writeText: (text: string) => invoke('mt::clipboard::write-text', text),
   readText: () => invoke('mt::clipboard::read-text'),
   guessFilePath: () => invoke('mt::clipboard::guess-file-path'),
-  writeImage: (png: Uint8Array) => invoke('mt::clipboard::write-image', png)
+  writeImage: (
+    png: Uint8Array,
+    options?: ClipboardImageWriteOptions
+  ) => invoke('mt::clipboard::write-image', png, options),
+  beginImageCopy: (marker?: string) => invoke('mt::clipboard::begin-image-copy', marker),
+  cancelImageCopy: (ticket: number) => invoke('mt::clipboard::cancel-image-copy', ticket),
+  readImageSource: (src: string) => invoke('mt::clipboard::read-image-source', src)
 }
 
 const webFrameAPI = {
@@ -111,10 +118,7 @@ const windowControlAPI = {
     send('mt::menu::popup-application', position)
 }
 
-// These three predicates are pure path-string operations: implementing them
-// in the preload keeps them synchronous so existing call sites like
-// `tabs.find(t => isSamePathSync(t.pathname, ...))` keep returning the right
-// item instead of a truthy Promise.
+// Keep pure path predicates synchronous for tab matching without filesystem IPC.
 const MARKDOWN_EXTENSIONS = [
   'markdown',
   'mdown',
@@ -137,7 +141,7 @@ const hasMarkdownExtension = (filename: string): boolean => {
 const isChildOfDirectory = (dir: string, child: string): boolean => {
   if (!dir || !child) return false
   const relative = pathe.relative(dir, child)
-  return !!relative && !relative.startsWith('..') && !pathe.isAbsolute(relative)
+  return !!relative && relative !== '..' && !relative.startsWith('../') && !pathe.isAbsolute(relative)
 }
 
 const isSamePathSync = (pathA: string, pathB: string, isNormalized: boolean = false): boolean => {
@@ -175,7 +179,6 @@ const fileUtilsAPI = {
   unlink: (p: string) => invoke('mt::fs::unlink', p),
   readdir: (p: string) => invoke('mt::fs::readdir', p),
   isExecutable: (p: string) => invoke('mt::fs::is-executable', p),
-  // Pure-string predicates — synchronous, no IPC for the common case.
   isChildOfDirectory,
   hasMarkdownExtension,
   isSamePathSync,
@@ -244,6 +247,7 @@ const electronAPI = {
   ipcRenderer: ipcWrapper,
   shell: shellAPI,
   clipboard: clipboardAPI,
+  fetchLinkHtml: (url: string) => invoke('mt::link::fetch-html', url),
   webFrame: webFrameAPI,
   webUtils: webUtilsAPI,
   process: {
@@ -267,10 +271,9 @@ const electronAPI = {
 // (`pathe.posix.posix === pathe.posix`), which breaks `contextBridge` cloning.
 const pathAPI = createPlatformPath((bootInfo?.platform || process.platform) === 'win32')
 
-// Bundled third-party packages occasionally read `process.platform` at module
-// load time (e.g. @hfelix/electron-localshortcut/src/utils.js). Expose a
-// minimal browser-safe `process` global so those imports don't throw before
-// the Vue app can mount.
+// Shared keyboard helpers and bundled packages read `process.platform` at module
+// load time. Expose a minimal browser-safe `process` global so those imports
+// don't throw before the Vue app can mount.
 const processShim = {
   platform: bootInfo?.platform || process.platform,
   arch: bootInfo?.arch,
@@ -278,7 +281,6 @@ const processShim = {
   env: bootInfo?.env || {},
   resourcesPath: bootInfo?.paths?.resources,
   cwd: () => bootInfo?.paths?.cwd,
-  // Some libraries call `process.nextTick`; map it to the microtask queue.
   nextTick: (fn: (...args: unknown[]) => void, ...args: unknown[]) =>
     Promise.resolve().then(() => fn(...args))
 }

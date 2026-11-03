@@ -4,7 +4,13 @@ import { useEditorStore } from './editor'
 import { useLayoutStore } from './layout'
 
 export const useListenForMainStore = defineStore('listenForMain', () => {
+  let stopEditListener: (() => void) | undefined
   function EDITOR_EDIT_ACTION(type: string): void {
+    if (
+      useEditorStore().currentFile?.readOnly &&
+      !['copy', 'copyAsRich', 'copyAsHtml', 'selectAll', 'findInFolder'].includes(type)
+    )
+      return
     const layoutStore = useLayoutStore()
     if (type === 'findInFolder') {
       layoutStore.SET_LAYOUT({
@@ -15,15 +21,21 @@ export const useListenForMainStore = defineStore('listenForMain', () => {
     bus.emit(type, type)
   }
 
-  function LISTEN_FOR_EDIT(): void {
-    // Pass `type` through as-is (no String() coercion) — matches develop's JS
-    // behavior, including when callers send unexpected non-string values.
-    window.electron.ipcRenderer.on('mt::editor-edit-action', (_e, type) => {
+  function LISTEN_FOR_EDIT(): () => void {
+    // App remounts during HMR must not multiply commands from one IPC event.
+    stopEditListener?.()
+    const stopIpc = window.electron.ipcRenderer.on('mt::editor-edit-action', (_e, type) => {
       EDITOR_EDIT_ACTION(type as string)
     })
-    bus.on('mt::editor-edit-action', (type: unknown) => {
-      EDITOR_EDIT_ACTION(type as string)
-    })
+    const onEditAction = (type: unknown) => EDITOR_EDIT_ACTION(type as string)
+    bus.on('mt::editor-edit-action', onEditAction)
+    const stop = () => {
+      stopIpc()
+      bus.off('mt::editor-edit-action', onEditAction)
+      if (stopEditListener === stop) stopEditListener = undefined
+    }
+    stopEditListener = stop
+    return stop
   }
 
   function LISTEN_FOR_SHOW_DIALOG(): void {
@@ -43,9 +55,6 @@ export const useListenForMainStore = defineStore('listenForMain', () => {
   }
 
   function LISTEN_FOR_PARAGRAPH_INLINE_STYLE(): void {
-    // Pre-migration JS destructured `{ type }` and re-emitted it without a
-    // guard. Restore the same shape; bus listeners that expect a payload get
-    // the same `type` value (string at runtime per main process emitters).
     window.electron.ipcRenderer.on('mt::editor-paragraph-action', (_e, { type }) => {
       bus.emit('paragraph', type)
     })

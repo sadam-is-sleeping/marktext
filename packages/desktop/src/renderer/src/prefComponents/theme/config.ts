@@ -40,5 +40,5 @@ export const themes: ReadonlyArray<ThemeDescriptor> = [
   { name: 'tokyo-night-storm' }
 ]
 
-// getAutoSwitchThemeOptions removed - no longer needed
-// We now use a boolean toggle for followSystemTheme instead of a dropdown
+export const themeLabel = (name: string): string => name.split('-')
+  .map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')

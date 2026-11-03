@@ -1,4 +1,4 @@
-import type { IHighlight } from '../../inlineRenderer/types';
+import type { IHighlight } from '../../inlineRenderer/model/types';
 import type { Muya } from '../../muya';
 import type { IContentCursor, INodeOffset, IRenderCursor } from '../../selection/types';
 import type { Nullable } from '../../types';
@@ -7,9 +7,11 @@ import type Parent from './parent';
 import diff from 'fast-diff';
 import TreeNode from '../../block/base/treeNode';
 import { ScrollPage } from '../../block/scrollPage';
-import { BACK_HASH, BRACKET_HASH, CLASS_NAMES, EVENT_KEYS } from '../../config';
+import { BACK_HASH, BRACKET_HASH, CLASS_NAMES, EVENT_KEYS, isOsx } from '../../config';
 import Selection from '../../selection';
 import { offsetInBlockAtPoint } from '../../selection/dom';
+import { createTextSelectionState } from '../../selection/state';
+import { ChangeSource } from '../../types';
 import {
     adjustOffset,
     diffToTextOp,
@@ -18,15 +20,24 @@ import {
     isKeyboardEvent,
     isMouseEvent,
 } from '../../utils';
-
-// import logger from './utils/logger'
-
-// const debug = logger('block.content:')
+import { editTab } from '../../utils/tab';
+import { isFoldableHeading } from '../commonMark/atxHeading/foldSection';
+import { revealBlock } from '../folding';
 
 // Word boundary regexes derived from VSCode's wordHelper. Used by `extractWord`
 // to find the word at the cursor for spell-check replacement.
 const WORD_SEPARATORS = /[`~!@#$%^&*()\-=+[{\]}\\|;:'",.<>/?\s]/g;
 const WORD_DEFINITION = /-?\d*\.\d\w*|[^`~!@#$%^&*()\-=+[{\]}\\|;:'",.<>/?\s]+/g;
+
+// Leave macOS Cmd+Up/Down to the browser’s document-boundary movement (#3452).
+// The platform flag is injectable for tests.
+export function isDocumentBoundaryArrow(event: KeyboardEvent, osx: boolean = isOsx): boolean {
+    return osx
+        && event.metaKey
+        && !event.ctrlKey
+        && !event.altKey
+        && (event.key === EVENT_KEYS.ArrowUp || event.key === EVENT_KEYS.ArrowDown);
+}
 
 /**
  * Extract the word at the given offset from the text.
@@ -50,7 +61,6 @@ function extractWord(
         offset = text.length - 1;
     }
 
-    // Matches all words starting at a good position.
     WORD_DEFINITION.lastIndex = text.lastIndexOf(' ', offset - 1) + 1;
     let match: RegExpExecArray | null = null;
     let left = -1;
@@ -70,7 +80,6 @@ function extractWord(
     if (left <= -1)
         return null;
 
-    // Find word ending.
     WORD_SEPARATORS.lastIndex = offset;
     match = WORD_SEPARATORS.exec(text);
     let right = -1;
@@ -79,7 +88,6 @@ function extractWord(
 
     WORD_SEPARATORS.lastIndex = 0;
 
-    // The last word in the string is a special case.
     if (right < 0) {
         return {
             left,
@@ -217,7 +225,6 @@ function deleteAutoPair(
     blockText: string,
 ) {
     let needRender = false;
-    // handle `deleteContentBackward` or `deleteContentForward`
     const deletedChar = blockText[offset];
     if (
         event.inputType === 'deleteContentBackward'
@@ -268,8 +275,6 @@ function collapsedInputAutoPair(
 
         return { text, needRender };
     }
-
-    // Not Unicode aware, since things like \p{Alphabetic} or \p{L} are not supported yet
 
     // Only pair quotes/brackets when the cursor is at
     // end-of-line or before whitespace.
@@ -330,12 +335,8 @@ function lineBreakAutoPair(
         && (inputType === 'insertText' || event.type === 'compositionend')
     ) {
         text = blockText + event.data;
-        // Re-anchor to the rebuilt text instead of nudging the DOM offset: how
-        // far the DOM drifted depends on whether the browser kept the trailing
-        // newline (Firefox does, Chromium overwrites it) and on whether the
-        // caret sat in a composition anchor. The end of the rebuilt text is the
-        // one answer that holds in every case.
-        // For more info: https://github.com/marktext/muya/issues/130
+        // Re-anchor to rebuilt text: Chromium and Firefox retain different DOM offsets after composition.
+        // See https://github.com/marktext/muya/issues/130.
         start.offset = text.length;
         end.offset = text.length;
     }
@@ -390,7 +391,11 @@ class Content extends TreeNode {
     }
 
     set text(text) {
+        if (!this.muya.canMutate)
+            return;
         const oldText = this._text;
+        if (oldText !== text)
+            this.transactions.captureSelection();
         this._text = text;
         const { path } = this;
         if (this.blockName === 'language-input') {
@@ -398,11 +403,10 @@ class Content extends TreeNode {
             path.push('meta', 'lang');
         }
 
-        // dispatch change to modify json state
         if (oldText !== text) {
             const diffs = diff(oldText, text);
 
-            this.jsonState.editOperation(path, diffToTextOp(diffs));
+            this.transactions.editOperation(path, diffToTextOp(diffs));
         }
     }
 
@@ -422,7 +426,7 @@ class Content extends TreeNode {
         this.tagName = 'span';
         this.classList = ['mu-content'];
         this.attributes = {
-            contenteditable: true,
+            contenteditable: !muya.isReadOnly,
         };
         this._text = text;
         this.isComposed = false;
@@ -449,23 +453,23 @@ class Content extends TreeNode {
     }
 
     tabHandler(_event: Event): void {
-    // Do nothing.
     }
 
     keyupHandler(_event: Event): void {
-    // Do nothing.
     }
 
     inputHandler(_event: Event): void {
-    // Do nothing.
     }
 
     backspaceHandler(_event: Event): void {
-    // Do nothing.
+    }
+
+    /** Return true to consume a block shortcut before the default key routing. */
+    beforeKeydown(_event: KeyboardEvent): boolean {
+        return false;
     }
 
     enterHandler(_event: Event): void {
-    // Do nothing.
     }
 
     deleteHandler(event: Event): void {
@@ -476,14 +480,27 @@ class Content extends TreeNode {
             event.preventDefault();
     }
 
+    private _revealArrowSelectionTarget(event: KeyboardEvent, start: number, end: number): void {
+        const rtl = this.domNode?.closest('[dir]')?.getAttribute('dir') === 'rtl';
+        const backwards = event.key === EVENT_KEYS.ArrowUp || event.key === (rtl ? EVENT_KEYS.ArrowRight : EVENT_KEYS.ArrowLeft);
+        if (backwards ? start !== 0 : end !== this.text.length)
+            return;
+        const target = backwards ? this.previousContentInContext() : this.nextContentInContext();
+        if (target)
+            revealBlock(target);
+    }
+
     arrowHandler(event: Event) {
         if (!isKeyboardEvent(event))
             return;
 
         const { start, end } = this.getCursor()!;
 
-        // Just do nothing if the cursor is not collapsed or `shiftKey` pressed
-        if (start.offset !== end.offset || event.shiftKey)
+        if (event.shiftKey) {
+            this._revealArrowSelectionTarget(event, start.offset, end.offset);
+            return;
+        }
+        if (start.offset !== end.offset)
             return;
 
         if (this._deferArrowToBrowser(event, start.offset, end.offset))
@@ -500,7 +517,7 @@ class Content extends TreeNode {
         let offset = 0;
 
         if (direction === 'up') {
-            const previousContentBlock = this.previousContentInContext();
+            const previousContentBlock = this.previousContentInContext(true);
             if (!previousContentBlock) {
                 if (event.key === EVENT_KEYS.ArrowUp && start.offset !== 0)
                     this.setCursor(0, 0, true);
@@ -512,14 +529,14 @@ class Content extends TreeNode {
             offset = this._upArrowOffset(previousContentBlock, event);
         }
         else {
-            cursorBlock = this.nextContentInContext();
-            if (!cursorBlock && this.text.length > 0) {
+            cursorBlock = this.nextContentInContext(true);
+            if (!cursorBlock && this.text.length > 0 && !(isFoldableHeading(this.parent) && this.parent.folded)) {
                 const newNodeState = { name: 'paragraph', text: '' };
                 const newNode = ScrollPage.loadBlock(newNodeState.name).create(
                     this.muya,
                     newNodeState,
                 );
-                this.scrollPage?.append(newNode, 'user');
+                this.scrollPage?.append(newNode, ChangeSource.User);
                 cursorBlock = newNode.children.head;
             }
 
@@ -625,11 +642,8 @@ class Content extends TreeNode {
         this.update();
     }
 
-    /**
-     * Get cursor if selection is in this block.
-     */
     getCursor(): IContentCursor | null {
-        const selection = this.selection.getSelection();
+        const selection = this.selection.getTextSelection();
         if (selection == null)
             return null;
 
@@ -639,7 +653,6 @@ class Content extends TreeNode {
             isCollapsed,
             isSelectionInSameBlock, // This is always be true.
             direction,
-            type,
         } = selection;
 
         if (anchor.block !== this || focus.block !== this)
@@ -653,26 +666,27 @@ class Content extends TreeNode {
             isCollapsed,
             isSelectionInSameBlock,
             direction,
-            type,
         };
     }
 
-    /**
-     * Set cursor at the special position
-     * @param {number} begin
-     * @param {number} end
-     * @param {boolean} needUpdate
-     */
     setCursor(begin: number, end: number, needUpdate = false) {
-        const anchor = { offset: begin, block: this, path: this.path };
-        const focus = { offset: end, block: this, path: this.path };
+        const anchor = {
+            offset: Math.max(0, Math.min(begin, this.text.length)),
+            block: this,
+            path: this.path,
+        };
+        const focus = {
+            offset: Math.max(0, Math.min(end, this.text.length)),
+            block: this,
+            path: this.path,
+        };
 
         if (needUpdate)
             this.update({ anchor, focus, block: this });
 
         this.muya.editor.activeContentBlock = this;
 
-        this.selection.setSelection(anchor, focus);
+        this.selection.setSelection(createTextSelectionState(anchor, focus));
     }
 
     update(_cursor?: IRenderCursor, _highlights: IHighlight[] = []) {
@@ -693,21 +707,9 @@ class Content extends TreeNode {
         }
     }
 
-    /**
-     * Give an IME its own text node to compose in when the caret sits at the
-     * end of a block whose text ends with `\n`.
-     *
-     * That newline is the last thing in the block's DOM, so the caret sits
-     * inside it, and Chromium will not sustain a composition there: it
-     * overwrites the newline and abandons the composition, which costs the
-     * input method the first keystroke of the word (#3468). An appended node
-     * takes the composition instead and the newline is left alone. The node
-     * has to carry a zero-width space — Chromium ignores an empty one.
-     *
-     * Seeded on `compositionstart` and stripped again on `compositionend`, so
-     * it exists only while `inputHandler` is short-circuited by `isComposed`
-     * and is never visible to the DOM ↔ text offset mapping.
-     */
+    // Give Chromium an IME anchor after a trailing newline so it does not overwrite
+    // the newline and lose the first keystroke (#3468). An empty node is ignored.
+    // The zero-width anchor exists only during composition, outside text-offset mapping.
     private _seedCompositionAnchor() {
         const { domNode } = this;
         const cursor = this.getCursor();
@@ -727,21 +729,15 @@ class Content extends TreeNode {
         domNode.insertBefore(anchor, domNode.querySelector(`:scope > .${CLASS_NAMES.MU_TRAILING_BREAK}`));
         this._compositionAnchor = anchor;
 
-        // `mu-line-end` makes the trailing newline a block of its own, because
-        // a newline with nothing after it renders no line at all. The anchor is
-        // now that something, so the newline renders on its own — and the class
-        // has to go, or the block keeps a line to itself and the composition
-        // lands one line below the caret.
+        // Remove the artificial newline layout while the anchor supplies a real following node,
+        // or composition appears one line below the caret.
         const lineEnd = domNode.querySelector(`.${CLASS_NAMES.MU_LINE_END}`);
         if (lineEnd != null) {
             lineEnd.classList.remove(CLASS_NAMES.MU_LINE_END);
             this._compositionLineEnd = lineEnd;
         }
 
-        // In front of the zero-width space, not behind it: Chromium composes at
-        // the caret and leaves the caret where it was, so a trailing anchor
-        // keeps the caret on the far side of the text being composed and it
-        // draws to the left of the glyph the user is typing.
+        // Place the caret before the zero-width space; a trailing caret draws left of the composing glyph.
         const range = document.createRange();
         range.setStart(anchor, 0);
         range.collapse(true);
@@ -774,10 +770,7 @@ class Content extends TreeNode {
         const stripped = text.split(COMPOSITION_ANCHOR).join('');
 
         if (stripped === '') {
-            // Composition cancelled, or backspaced away character by character.
-            // The anchor goes with it, and the caret goes with the anchor — so
-            // put the caret back where it was before the composition started,
-            // at the end of the block's own text.
+            // Cancelled composition removes its anchor; restore the caret to the original block end.
             anchor.parentNode?.removeChild(anchor);
             if (caretOffset != null)
                 this.setCursor(this.text.length, this.text.length);
@@ -797,10 +790,6 @@ class Content extends TreeNode {
         selection.addRange(range);
     }
 
-    /**
-     * used in input handler
-     * @param {input event} event
-     */
     autoPair(
         event: Event,
         text: string,
@@ -810,16 +799,12 @@ class Content extends TreeNode {
         isInInlineCode = false,
         type = 'format',
     ) {
-    // TODO: @JOCS, remove use this selection directly.
         const { anchor, focus } = this.selection;
         const oldStart = anchor!.offset <= focus!.offset ? anchor : focus;
         let needRender = false;
 
-        // The event will not be input event, when click task list item input element.
-        // `compositionend` is let through as well: `composeHandler` forwards it
-        // straight into `inputHandler`, and it is the only signal an IME commit
-        // ever produces here — rejecting it left the soft-line-break repair
-        // below unreachable for CJK input (#5279).
+        // Checkbox clicks are not input events. Allow compositionend, which can be the only
+        // IME commit signal forwarded by composeHandler (#5279).
         if ((!isInputEvent(event) && !isCompositionEndEvent(event)) || !oldStart)
             return { text, needRender };
 
@@ -842,47 +827,24 @@ class Content extends TreeNode {
         return { text, needRender };
     }
 
-    protected insertTab() {
-        const { muya, text } = this;
-        const { tabSize } = muya.options;
-        const tabCharacter = String.fromCharCode(32).repeat(tabSize);
-        const { start, end } = this.getCursor()!;
-
-        if (this.isCollapsed) {
-            this.text
-                = text.substring(0, start.offset)
-                    + tabCharacter
-                    + text.substring(end.offset);
-            const offset = start.offset + tabCharacter.length;
-
-            this.setCursor(offset, offset, true);
-        }
+    protected insertTab(unindent = false) {
+        const cursor = this.getCursor();
+        if (!cursor)
+            return;
+        const edit = editTab(this.text, cursor.anchor.offset, cursor.focus.offset, this.muya.options.tabSize, unindent);
+        if (edit.text !== this.text)
+            this.text = edit.text;
+        this.setCursor(edit.anchor, edit.focus, true);
     }
 
-    /**
-     * Replace the word at/around the current cursor with `replacement`.
-     *
-     * Used by the desktop spell checker: right
-     * clicking a misspelled word selects the whole word via Chromium, and
-     * choosing a suggestion replaces it inline. `extractWord` uses
-     * VSCode-derived word boundaries.
-     *
-     * Unsafe: the caller asserts that exactly the word `word` is selected. If
-     * the word found at the cursor does not match `word` the call is a no-op
-     * (returns false) — this guards against a Chromium selection mismatch.
-     *
-     * @param word The expected word at the cursor; the whole word must be selected.
-     * @param replacement The replacement text.
-     * @returns True when the replacement was applied.
-     */
+    // Replace only if the word at the cursor still matches `word`; return whether it was applied.
+    // The caller must select the whole word for spell-check replacement.
     replaceCurrentWordInlineUnsafe(word: string, replacement: string): boolean {
         const cursor = this.getCursor();
         if (cursor == null)
             return false;
 
         const { text } = this;
-        // Use the start offset of the (possibly whole-word) selection as the
-        // probe point.
         const wordInfo = extractWord(text, cursor.start.offset);
         if (wordInfo == null)
             return false;
@@ -891,7 +853,6 @@ class Content extends TreeNode {
         if (selectedWord !== word)
             return false;
 
-        // Reuse the text setter so the change dispatches a json edit op.
         this.text = text.substring(0, left) + replacement + text.substring(right);
 
         const offset = left + replacement.length;
@@ -904,10 +865,16 @@ class Content extends TreeNode {
         if (!isKeyboardEvent(event))
             return;
 
+        if (this.beforeKeydown(event))
+            return;
+
         if (this.muya.ui.handleContentKeydown(event))
             return;
 
         if (this._wrapSelectionWithAutoPair(event))
+            return;
+
+        if (isDocumentBoundaryArrow(event))
             return;
 
         switch (event.key) {
@@ -1009,7 +976,7 @@ class Content extends TreeNode {
         return ancestors;
     }
 
-    override remove(source = 'user') {
+    override remove(source: ChangeSource = ChangeSource.User) {
         super.remove(source);
 
         return this;

@@ -1,6 +1,7 @@
-import { ipcMain, type BrowserWindow, type Menu, type MenuItem } from 'electron'
+import { ipcMain, type BrowserWindow, type Menu } from 'electron'
 import { COMMANDS } from '../../commands'
 import type { CommandManager } from '../../commands'
+import { requireMenuItem } from '../lookup'
 
 type Win = BrowserWindow | null | undefined
 
@@ -10,12 +11,6 @@ const focusModeMenuItemId = 'focusModeMenuItem'
 const toggleTypeMode = (win: Win, type: string): void => {
   if (win && win.webContents) {
     win.webContents.send('mt::toggle-view-mode-entry', type)
-  }
-}
-
-const setLayout = (win: Win, type: string, value: unknown): void => {
-  if (win && win.webContents) {
-    win.webContents.send('mt::set-view-layout', { [type]: value })
   }
 }
 
@@ -59,12 +54,8 @@ export const toggleTabBar = (win: Win): void => {
   toggleLayout(win, 'showTabBar')
 }
 
-export const showTabBar = (win: Win): void => {
-  setLayout(win, 'showTabBar', true)
-}
-
 export const showTableOfContents = (win: Win): void => {
-  setLayout(win, 'rightColumn', 'toc')
+  toggleLayout(win, 'showToc')
 }
 
 export const toggleTypewriterMode = (win: Win): void => {
@@ -77,9 +68,11 @@ export const reloadImageCache = (win: Win): void => {
   }
 }
 
-// --- Commands -------------------------------------------------------------
 
 export const loadViewCommands = (commandManager: CommandManager): void => {
+  commandManager.add(COMMANDS.VIEW_READ_ONLY_MODE, (win: Win) =>
+    win?.webContents.send('mt::toggle-read-only')
+  )
   commandManager.add(COMMANDS.VIEW_COMMAND_PALETTE, showCommandPalette)
   commandManager.add(COMMANDS.VIEW_FOCUS_MODE, toggleFocusMode)
   commandManager.add(COMMANDS.VIEW_FORCE_RELOAD_IMAGES, reloadImageCache)
@@ -87,37 +80,38 @@ export const loadViewCommands = (commandManager: CommandManager): void => {
   commandManager.add(COMMANDS.VIEW_TOGGLE_SIDEBAR, toggleSidebar)
   commandManager.add(COMMANDS.VIEW_TOGGLE_TABBAR, toggleTabBar)
   commandManager.add(COMMANDS.VIEW_TOGGLE_TOC, showTableOfContents)
+  for (const id of [COMMANDS.VIEW_OUTLINE_COLLAPSE_ALL, COMMANDS.VIEW_OUTLINE_EXPAND_ALL]) {
+    commandManager.add(id, (win: Win) => win?.webContents.send('mt::execute-command-by-id', id))
+  }
   commandManager.add(COMMANDS.VIEW_TYPEWRITER_MODE, toggleTypewriterMode)
 
   commandManager.add(COMMANDS.VIEW_DEV_RELOAD, debugReloadWindow)
   commandManager.add(COMMANDS.VIEW_TOGGLE_DEV_TOOLS, debugToggleDevTools)
 }
 
-// --- IPC events -------------------------------------------------------------
 
 // NOTE: Don't use static `getMenuItemById` here, instead request the menu by
 //       window id from `AppMenu` manager.
 
-/**
- * @param applicationMenu The application menu instance.
- * @param changes Array of changed view settings (e.g. [ {showSideBar: true} ]).
- */
 export const viewLayoutChanged = (
   applicationMenu: Menu,
   changes: Record<string, unknown>
 ): void => {
   const disableMenuByName = (id: string, value: boolean): void => {
-    const menuItem: MenuItem = applicationMenu.getMenuItemById(id)!
+    const menuItem = requireMenuItem(applicationMenu, id)
     menuItem.enabled = value
   }
   const changeMenuByName = (id: string, value: unknown): void => {
-    const menuItem: MenuItem = applicationMenu.getMenuItemById(id)!
+    const menuItem = requireMenuItem(applicationMenu, id)
     menuItem.checked = !!value
   }
 
   for (const key in changes) {
     const value = changes[key]
     switch (key) {
+      case 'showToc':
+        changeMenuByName('tocMenuItem', value)
+        break
       case 'showSideBar':
         changeMenuByName('sideBarMenuItem', value)
         break

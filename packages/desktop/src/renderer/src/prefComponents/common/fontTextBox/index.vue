@@ -1,61 +1,74 @@
 <template>
-  <section
+  <setting-row
     class="pref-font-input-item"
-    :class="{ 'ag-underdevelop': disable }"
+    :description="description"
+    :notes="notes"
+    :more="more"
+    :disabled="disable"
   >
-    <div class="description">
-      <span>{{ description }}:</span>
-      <LinkIcon
-        v-if="more"
-        :size="14"
-        class="link-icon"
-        style="margin-left: 4px"
-        @click="handleMoreClick"
+    <template #default="{ descriptionId }">
+      <font-stack
+        v-if="multiple"
+        :value="value"
+        :fonts="fontFamilies"
+        :description="description"
+        :description-id="descriptionId"
+        :disabled="disable"
+        :on-change="onChange"
       />
-    </div>
-    <el-autocomplete
-      v-model="selectValue"
-      class="font-autocomplete"
-      popper-class="font-autocomplete-popper"
-      :fetch-suggestions="querySearch"
-      :placeholder="t('preferences.selectFont')"
-      @select="handleSelect"
-    >
-      <template #suffix>
-        <ArrowDown
-          width="16"
-          height="16"
-          class="el-input__icon"
-        />
-      </template>
-      <template #default="{ item }">
-        <div class="family">
-          {{ item }}
-        </div>
-      </template>
-    </el-autocomplete>
-  </section>
+      <el-autocomplete
+        v-else
+        v-model="selectValue"
+        :show-arrow="false"
+        :aria-label="description"
+        :aria-describedby="descriptionId"
+        :disabled="disable"
+        class="font-autocomplete"
+        popper-class="pref-dropdown font-autocomplete-popper"
+        :fetch-suggestions="querySearch"
+        :placeholder="t('preferences.selectFont')"
+        @select="handleSelect"
+      >
+        <template #suffix>
+          <ArrowDown
+            width="16"
+            height="16"
+            class="el-input__icon"
+          />
+        </template>
+        <template #default="{ item }">
+          <div class="family">
+            {{ item }}
+          </div>
+        </template>
+      </el-autocomplete>
+    </template>
+  </setting-row>
 </template>
 
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue'
 import { ArrowDown } from '@element-plus/icons-vue'
-import LinkIcon from '@/components/icons/LinkIcon.vue'
 import { useI18n } from 'vue-i18n'
+import SettingRow from '../settingRow.vue'
 import type { PrefControlProps } from '../types'
 import { withBundledFonts } from './bundledFonts'
+import FontStack from './fontStack.vue'
 
 const { t } = useI18n()
 
 interface FontTextBoxProps extends PrefControlProps<string> {
   onlyMonospace?: boolean
+  multiple?: boolean
 }
 
 const props = withDefaults(defineProps<FontTextBoxProps>(), {
   description: '',
+  notes: '',
   more: '',
   disable: false,
-  onlyMonospace: false
+  onlyMonospace: false,
+  multiple: false
 })
 
 let defaultValue = props.value
@@ -88,12 +101,6 @@ const handleSelect = (selection: { value?: string } | string) => {
   }
 }
 
-const handleMoreClick = () => {
-  if (typeof props.more === 'string') {
-    window.electron.shell.openExternal(props.more)
-  }
-}
-
 onMounted(async () => {
   // font-list is a native module; it runs in the main process and is reached via IPC.
   const fonts = await window.fonts.list()
@@ -103,78 +110,3 @@ onMounted(async () => {
   fontFamilies.value = withBundledFonts(systemFonts, props.onlyMonospace)
 })
 </script>
-
-<style>
-.el-autocomplete-suggestion {
-  border: 1px solid var(--floatBorderColor);
-  background-color: var(--floatBgColor);
-}
-.el-popper[x-placement^='top'] .popper__arrow {
-  border-top-color: var(--floatBorderColor);
-}
-.el-popper[x-placement^='bottom'] .popper__arrow {
-  border-bottom-color: var(--floatBorderColor);
-}
-.el-popper[x-placement^='top'] .popper__arrow::after {
-  border-top-color: var(--floatBgColor);
-}
-.el-popper[x-placement^='bottom'] .popper__arrow::after {
-  border-bottom-color: var(--floatBgColor);
-}
-
-.el-autocomplete-suggestion li {
-  color: var(--editorColor);
-}
-.el-autocomplete-suggestion li.highlighted,
-.el-autocomplete-suggestion li:hover {
-  background: var(--floatHoverColor);
-}
-
-.pref-font-input-item {
-  margin: 12px 0;
-  font-size: 14px;
-  color: var(--editorColor);
-  & .font-autocomplete {
-    width: 100%;
-  }
-  & input.el-input__inner {
-    height: 30px;
-    background: transparent;
-    color: var(--editorColor);
-    border-color: var(--editorColor10);
-  }
-  & .el-input.is-active .el-input__inner,
-  & .el-input__inner:focus {
-    border-color: var(--themeColor);
-  }
-  & .el-input__icon,
-  & .el-input__inner {
-    line-height: 30px;
-  }
-}
-.pref-font-input-item .description {
-  margin-bottom: 10px;
-  & svg {
-    cursor: pointer;
-    opacity: 0.7;
-    color: var(--iconColor);
-  }
-  & svg:hover {
-    color: var(--themeColor);
-  }
-}
-.pref-font-input-item .font-autocomplete-popper {
-  li {
-    line-height: normal;
-    padding: 7px;
-    .value {
-      text-overflow: ellipsis;
-      overflow: hidden;
-    }
-    .link {
-      font-size: 12px;
-      color: #b4b4b4;
-    }
-  }
-}
-</style>
